@@ -1,0 +1,223 @@
+<p align="center">
+  <pre>
+███╗   ███╗██╗  ██╗     ██╗ ██████╗ ██╗   ██╗██████╗ ███╗   ██╗ █████╗ ██╗
+████╗ ████║██║ ██╔╝     ██║██╔═══██╗██║   ██║██╔══██╗████╗  ██║██╔══██╗██║
+██╔████╔██║█████╔╝      ██║██║   ██║██║   ██║██████╔╝██╔██╗ ██║███████║██║
+██║╚██╔╝██║██╔═██╗ ╚██╗ ██║██║   ██║██║   ██║██╔══██╗██║╚██╗██║██╔══██║██║
+██║ ╚═╝ ██║██║  ██╗ ╚█████╔╝╚██████╔╝╚██████╔╝██║  ██║██║ ╚████║██║  ██║███████╗
+╚═╝     ╚═╝╚═╝  ╚═╝  ╚════╝  ╚═════╝  ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚══════╝
+  </pre>
+</p>
+
+<h1 align="center">📓 mkjournal</h1>
+
+<p align="center">
+  <strong>Offline, minimalist, version-controlled Markdown journaling — directly from your terminal.</strong>
+</p>
+
+<p align="center">
+  <img src="https://img.shields.io/badge/python-3.7+-blue?logo=python&logoColor=white" alt="Python 3.7+">
+  <img src="https://img.shields.io/badge/platform-Windows%20|%20macOS%20|%20Linux-brightgreen" alt="Cross-Platform">
+  <img src="https://img.shields.io/badge/dependencies-zero-orange" alt="Zero Dependencies">
+  <img src="https://img.shields.io/badge/license-MIT-purple" alt="MIT License">
+</p>
+
+---
+
+`mkjournal` (`mkj`) is a feather-light, lightning-fast CLI journaling tool built for developers who want to capture daily standup notes without ever leaving the terminal. Every entry is auto-committed to Git, giving you a **free, version-controlled diary** with zero effort.
+
+> **No GUI. No Electron. No dependencies.** Just Python + Git + your terminal.
+
+---
+
+## ✨ Features
+
+| # | Feature | Description |
+|:-:|:---|:---|
+| 1 | **📝 New Entry** | Creates `~/journals/YYYY-MM-DD.md` with a timestamped header and opens the built-in CLI editor |
+| 2 | **🔍 Full-Text Search** | Blazing-fast regex search across all entries with highlighted matches and line numbers |
+| 3 | **📊 Activity Heatmap** | GitHub-style 90-day calendar showing writing frequency with color-coded intensity |
+| 4 | **🏷️ Tagging System** | Append `#hashtags` to entries for organization and filtering |
+| 5 | **🔄 Git Auto-Sync** | Every save auto-commits; `mkj sync` pushes/pulls to your remote repository |
+| 6 | **⚙️ Configurable** | Custom journal directory, editor preference, and sync toggle |
+
+---
+
+## 📸 Interactive Dashboard
+
+Running `mkj` without arguments launches a full-screen interactive TUI dashboard:
+
+```
+╔══════════════════════════════════════════════════════════════════════════════╗
+║ STATUS & METRICS                                                            ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║ Dir:   C:\Users\you\journals                    Streak: 5 days              ║
+║ Git:   Connected (main) [Clean]                 Total:  42 entries          ║
+║ Today: Created (127 words)                                                  ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+╔══════════════════════════════════╦═══════════════════════════════════════════╗
+║ WRITING ACTIVITY (LAST 90 DAYS)  ║ RECENT JOURNAL ENTRIES                   ║
+╠══════════════════════════════════╬═══════════════════════════════════════════╣
+║      Apr May       Jun     Jul   ║ 2026-07-15 (Tue): 127w | #work #code    ║
+║      ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ║ 2026-07-14 (Mon):  89w | #life          ║
+║  Mon ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ║ 2026-07-13 (Sun):  54w | #health #work  ║
+║      ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ║                                          ║
+║  Wed ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ■ ║                                          ║
+║  ...                             ║                                          ║
+╚══════════════════════════════════╩═══════════════════════════════════════════╝
+╔══════════════════════════════════════════════════════════════════════════════╗
+║ COMMAND MENU                                                                ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║  ➔ [1] New Entry   [2] Search Journals   [3] View Stats                    ║
+║    [4] Add Tag     [5] Git Sync           [6] Exit                         ║
+║  Use arrow keys or [1-6] to select. Press Enter to execute.                ║
+║  Or type commands directly below (e.g., 'search bug', 'tag coding').       ║
+╚══════════════════════════════════════════════════════════════════════════════╝
+
+[mkj]> █
+```
+
+**Dashboard Panels:**
+- **Status & Metrics** — Journal directory, Git status, writing streak, total entries, today's status
+- **Writing Activity Heatmap** — 90-day GitHub-style calendar with color-coded blocks (gray → neon green)
+- **Recent Entries** — Last 5 entries with word counts and tags
+- **Command Menu** — Navigate with arrow keys, number keys `[1-6]`, or type commands directly
+
+---
+
+## ✏️ Built-in CLI Editor
+
+`mkjournal` includes a **built-in terminal editor** so you never leave the CLI:
+
+```
+╔══════════════════════════════════════════════════════════════════════════════════╗
+║  📝 WRITING JOURNAL ENTRY FOR 2026-07-15 (TUESDAY)                             ║
+╚══════════════════════════════════════════════════════════════════════════════════╝
+Instructions:
+  • Type your entry line by line.
+  • Type :wq on a new line (or press Enter on an empty line) to SAVE.
+  • Press Ctrl+C at any time to DISCARD.
+════════════════════════════════════════════════════════════════════════════════
+  > Fixed the API rate limiter bug
+  > Paired with Sarah on the new auth flow
+  > Tomorrow: finish code review for PR #247
+  > :wq
+✓ Journal entry saved and auto-committed to Git!
+```
+
+Lines are automatically formatted as bullet points in the Markdown file. Want to use an external editor instead? Just configure it:
+
+```bash
+mkj config set editor "code --wait"   # VS Code
+mkj config set editor "vim"           # Vim
+mkj config set editor "nano"          # Nano
+```
+
+---
+
+## 🛠️ Installation
+
+### Prerequisites
+- **Python 3.7+** — No pip packages needed. Zero external dependencies.
+- **Git** — For version control features.
+
+### Windows
+
+```powershell
+git clone https://github.com/your-username/mkjournal.git
+cd mkjournal
+.\setup.ps1
+```
+
+### macOS / Linux
+
+```bash
+git clone https://github.com/your-username/mkjournal.git
+cd mkjournal
+chmod +x setup.sh && ./setup.sh
+```
+
+After setup, use `mkj` from any terminal window.
+
+---
+
+## 📖 Command Reference
+
+| Command | Description |
+|:---|:---|
+| `mkj` | Launch the interactive TUI dashboard |
+| `mkj new` | Create/edit today's journal entry |
+| `mkj new YYYY-MM-DD` | Create/edit entry for a specific date |
+| `mkj search "query"` | Full-text search with highlighted results |
+| `mkj tag <name>` | Append a `#hashtag` to today's entry |
+| `mkj stats` | Display 90-day heatmap and writing metrics |
+| `mkj sync` | Git commit + push/pull with remote |
+| `mkj config` | View current configuration |
+| `mkj config set <key> <value>` | Update a setting |
+| `mkj help` | Show usage information |
+
+---
+
+## ⚙️ Configuration
+
+Settings are stored in `~/.mkjconfig.json` and managed via the CLI:
+
+```bash
+mkj config                                    # View all settings
+mkj config set editor "code --wait"           # Use VS Code
+mkj config set editor "cli"                   # Use built-in terminal editor (default)
+mkj config set journal_dir "/path/to/notes"   # Custom journal directory
+mkj config set git_sync true                  # Enable/disable auto-sync
+```
+
+| Key | Default | Description |
+|:---|:---|:---|
+| `journal_dir` | `~/journals` | Where journal `.md` files are stored |
+| `editor` | `cli` | Editor for writing entries (`cli`, `code --wait`, `vim`, `nano`, etc.) |
+| `git_sync` | `true` | Auto-commit on every save |
+
+---
+
+## 💾 How Git Integration Works
+
+1. **Auto-Init** — On first use, `mkj` runs `git init` in your journals directory and creates a `.gitignore`.
+2. **Auto-Commit** — Every time you save an entry or add a tag, it commits with a descriptive message:
+   ```
+   Create journal entry for 2026-07-15 at 20:05:30
+   Add tag #projectX to journal 2026-07-15
+   ```
+3. **Sync** — Running `mkj sync` stages all changes, commits, then pulls (with `--rebase`) and pushes to your remote.
+4. **No Remote? No Problem.** — Everything works offline. Add a remote whenever you're ready:
+   ```bash
+   cd ~/journals
+   git remote add origin git@github.com:you/my-journal.git
+   mkj sync
+   ```
+
+---
+
+## 📁 Project Structure
+
+```
+mkjournal/
+├── .gitignore          # Git exclusion rules
+├── CHANGELOG.md        # Version history
+├── CONTRIBUTING.md     # Contribution guidelines
+├── LICENSE             # MIT License
+├── README.md           # This file
+├── mkj.bat             # Windows batch wrapper
+├── mkj.cmd             # Windows command wrapper
+├── mkj.py              # Core CLI engine & interactive TUI (single-file, zero deps)
+├── setup.ps1           # Windows PATH installer (PowerShell)
+└── setup.sh            # Unix PATH installer (Bash)
+```
+
+---
+
+## 🤝 Contributing
+
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+
+## 📜 License
+
+[MIT](LICENSE) — Use it, fork it, make it yours.

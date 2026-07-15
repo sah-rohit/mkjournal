@@ -1,0 +1,17 @@
+# Python caches
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Windows system files
+Thumbs.db
+desktop.ini
+
+# IDE config folders
+.idea/
+.vscode/
+
+# Local testing and config files
+.mkjconfig.json
+dummy_test/
+*.tmp
