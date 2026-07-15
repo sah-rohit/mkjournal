@@ -601,6 +601,379 @@ def search_journals(journal_path, query):
     else:
         print(f"\033[1;32m✓ Found {matches_count} matches total.\033[0m")
 
+# List All Journal Entries
+def list_journals(journal_path, page=1, page_size=15):
+    files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+    if not files:
+        print("\n\033[1;33mNo journal entries found.\033[0m")
+        print("Create your first entry with: mkj new\n")
+        return
+
+    total = len(files)
+    total_pages = (total + page_size - 1) // page_size
+    page = max(1, min(page, total_pages))
+
+    print(f"\n\033[1;36m=== Journal Entries ({total} total) — Page {page}/{total_pages} ===\033[0m\n")
+    print(f"  \033[1;37m{'#':<4} {'Date':<20} {'Words':>6}  {'Tags'}\033[0m")
+    print(f"  {'─'*4} {'─'*20} {'─'*6}  {'─'*30}")
+
+    start_idx = (page - 1) * page_size
+    end_idx = min(start_idx + page_size, total)
+
+    for i, f in enumerate(files[start_idx:end_idx], start=start_idx + 1):
+        try:
+            date_str = f.stem
+            date_obj = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+            day_name = date_obj.strftime("%A")
+            content = f.read_text(encoding='utf-8')
+            words = len(content.split())
+
+            tags = []
+            for line in content.splitlines():
+                if line.lower().startswith('tags:'):
+                    tags = [t.strip() for t in line[5:].split() if t.strip()]
+                    break
+            tag_str = " ".join(tags) if tags else "\033[90m—\033[0m"
+
+            today = datetime.date.today()
+            if date_obj == today:
+                date_display = f"\033[1;32m{date_str} ({day_name})\033[0m"
+            elif date_obj == today - datetime.timedelta(days=1):
+                date_display = f"\033[1;33m{date_str} ({day_name})\033[0m"
+            else:
+                date_display = f"{date_str} ({day_name})"
+
+            # Pad visible length for alignment
+            vis_len = get_visible_len(date_display)
+            date_padded = date_display + " " * max(0, 20 - vis_len)
+
+            print(f"  \033[90m{i:<4}\033[0m {date_padded} {words:>5}w  {tag_str}")
+        except Exception:
+            continue
+
+    print()
+    if total_pages > 1:
+        print(f"  \033[90mPage {page}/{total_pages}. Use: mkj list <page_number>\033[0m")
+    print(f"  \033[90mView an entry: mkj view YYYY-MM-DD | Edit: mkj edit YYYY-MM-DD\033[0m\n")
+
+# View / Read a Journal Entry
+def view_journal(journal_path, date_str=None):
+    if not date_str:
+        # Show today's entry
+        date_str = datetime.date.today().strftime('%Y-%m-%d')
+
+    filepath = journal_path / f"{date_str}.md"
+    if not filepath.exists():
+        print(f"\n\033[1;31mNo entry found for {date_str}.\033[0m")
+        # Suggest closest dates
+        files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+        if files:
+            suggestions = []
+            try:
+                target = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+                for f in files:
+                    try:
+                        d = datetime.datetime.strptime(f.stem, "%Y-%m-%d").date()
+                        suggestions.append((abs((d - target).days), d.strftime('%Y-%m-%d')))
+                    except ValueError:
+                        continue
+                suggestions.sort()
+                if suggestions:
+                    closest = [s[1] for s in suggestions[:3]]
+                    print(f"  \033[90mClosest entries: {', '.join(closest)}\033[0m")
+            except ValueError:
+                pass
+        print()
+        return
+
+    try:
+        content = filepath.read_text(encoding='utf-8')
+    except Exception as e:
+        print(f"\033[1;31mError reading {filepath.name}: {e}\033[0m")
+        return
+
+    try:
+        date_obj = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+        date_label = date_obj.strftime('%Y-%m-%d (%A)')
+    except ValueError:
+        date_label = date_str
+
+    words = len(content.split())
+    lines_count = len(content.splitlines())
+
+    # Render the entry with a nice box
+    box_w = 78
+    title = f"  📖 {date_label}"
+    meta = f"  {words} words · {lines_count} lines"
+
+    print()
+    print("╔" + "═" * box_w + "╗")
+    print("║" + title + " " * (box_w - get_visible_len(title)) + "║")
+    print("║" + meta + " " * (box_w - get_visible_len(meta)) + "║")
+    print("╠" + "═" * box_w + "╣")
+
+    for line in content.splitlines():
+        # Colorize markdown elements
+        display_line = line
+        if line.startswith("# "):
+            display_line = f"\033[1;36m{line}\033[0m"
+        elif line.startswith("## "):
+            display_line = f"\033[1;35m{line}\033[0m"
+        elif line.startswith("### "):
+            display_line = f"\033[1;34m{line}\033[0m"
+        elif line.lower().startswith("tags:"):
+            tag_parts = line[5:].strip()
+            display_line = f"\033[90mTags:\033[0m \033[1;33m{tag_parts}\033[0m"
+        elif line.lower().startswith("created:"):
+            display_line = f"\033[90m{line}\033[0m"
+        elif line.startswith("- "):
+            display_line = f"  \033[32m•\033[0m {line[2:]}"
+        elif line.startswith("* "):
+            display_line = f"  \033[32m•\033[0m {line[2:]}"
+
+        vis_len = get_visible_len(display_line)
+        if vis_len <= box_w - 2:
+            print("║ " + display_line + " " * (box_w - 1 - vis_len) + "║")
+        else:
+            # Wrap long lines
+            stripped = ANSI_ESCAPE.sub('', display_line)
+            while stripped:
+                chunk = stripped[:box_w - 2]
+                stripped = stripped[len(chunk):]
+                print("║ " + chunk + " " * (box_w - 1 - len(chunk)) + "║")
+
+    print("╚" + "═" * box_w + "╝")
+    print()
+
+# Edit a Past Journal Entry
+def edit_journal(journal_path, date_str=None):
+    if not date_str:
+        date_str = datetime.date.today().strftime('%Y-%m-%d')
+
+    filepath = journal_path / f"{date_str}.md"
+    if not filepath.exists():
+        print(f"\n\033[1;33mNo entry found for {date_str}. Creating a new one...\033[0m")
+
+    create_journal_entry(journal_path, date_str)
+
+# Delete a Journal Entry
+def delete_journal(journal_path, date_str=None):
+    if not date_str:
+        print("\n\033[1;31mError: Please specify a date. Usage: mkj delete YYYY-MM-DD\033[0m\n")
+        return
+
+    filepath = journal_path / f"{date_str}.md"
+    if not filepath.exists():
+        print(f"\n\033[1;31mNo entry found for {date_str}.\033[0m\n")
+        return
+
+    # Show a preview before deleting
+    try:
+        content = filepath.read_text(encoding='utf-8')
+        words = len(content.split())
+        preview_lines = content.splitlines()[:5]
+    except Exception:
+        words = 0
+        preview_lines = []
+
+    print(f"\n\033[1;31m⚠ DELETE JOURNAL ENTRY\033[0m")
+    print(f"  File: {filepath.name}")
+    print(f"  Words: {words}")
+    if preview_lines:
+        print(f"  Preview:")
+        for pl in preview_lines:
+            print(f"    \033[90m{pl}\033[0m")
+    print()
+
+    try:
+        confirm = input("\033[1;33mAre you sure you want to delete this entry? (yes/no): \033[0m").strip().lower()
+    except (KeyboardInterrupt, EOFError):
+        print("\n  Cancelled.")
+        return
+
+    if confirm in ('yes', 'y'):
+        try:
+            filepath.unlink()
+            git_commit(journal_path, filepath, f"Delete journal entry for {date_str}")
+            print(f"\n\033[1;32m✓ Entry {date_str} deleted and change committed.\033[0m\n")
+        except Exception as e:
+            print(f"\n\033[1;31mError deleting file: {e}\033[0m\n")
+    else:
+        print("\n  Deletion cancelled.\n")
+
+# Export Journals
+def export_journals(journal_path, output_file=None, fmt="md"):
+    files = sorted(journal_path.glob("????-??-??.md"))
+    if not files:
+        print("\n\033[1;33mNo journal entries to export.\033[0m\n")
+        return
+
+    if not output_file:
+        timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+        if fmt == "txt":
+            output_file = journal_path / f"mkjournal_export_{timestamp}.txt"
+        else:
+            output_file = journal_path / f"mkjournal_export_{timestamp}.md"
+    else:
+        output_file = Path(output_file).expanduser().resolve()
+
+    total_words = 0
+    lines_out = []
+
+    if fmt == "md":
+        lines_out.append(f"# mkjournal — Complete Export")
+        lines_out.append(f"")
+        lines_out.append(f"Exported on {datetime.datetime.now().strftime('%Y-%m-%d at %I:%M %p')}")
+        lines_out.append(f"Total entries: {len(files)}")
+        lines_out.append("")
+        lines_out.append("---")
+        lines_out.append("")
+
+    for f in files:
+        try:
+            content = f.read_text(encoding='utf-8')
+            total_words += len(content.split())
+
+            if fmt == "md":
+                lines_out.append(content.strip())
+                lines_out.append("")
+                lines_out.append("---")
+                lines_out.append("")
+            else:
+                # Plain text format
+                date_str = f.stem
+                lines_out.append(f"{'='*60}")
+                lines_out.append(f" {date_str}")
+                lines_out.append(f"{'='*60}")
+                # Strip markdown formatting for txt
+                for line in content.splitlines():
+                    clean = line.lstrip('#').strip()
+                    if clean:
+                        lines_out.append(clean)
+                lines_out.append("")
+        except Exception:
+            continue
+
+    if fmt == "md":
+        lines_out.append(f"*Total words across all entries: {total_words}*")
+
+    try:
+        output_file.write_text("\n".join(lines_out), encoding='utf-8')
+        print(f"\n\033[1;32m✓ Exported {len(files)} entries ({total_words} words) to:\033[0m")
+        print(f"  {output_file}\n")
+    except Exception as e:
+        print(f"\n\033[1;31mExport failed: {e}\033[0m\n")
+
+# Interactive Browse — paginated list with inline view
+def browse_journals_interactive(journal_path):
+    files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+    if not files:
+        print("\n\033[1;33mNo journal entries found.\033[0m")
+        print("Create your first entry with: mkj new\n")
+        return
+
+    page = 1
+    page_size = 10
+
+    while True:
+        total = len(files)
+        total_pages = (total + page_size - 1) // page_size
+        page = max(1, min(page, total_pages))
+        start_idx = (page - 1) * page_size
+        end_idx = min(start_idx + page_size, total)
+
+        os.system('cls' if os.name == 'nt' else 'clear')
+        print(f"\033[1;36m╔══════════════════════════════════════════════════════════════════════════════╗\033[0m")
+        print(f"\033[1;36m║  📚 BROWSE JOURNAL ENTRIES                          Page {page}/{total_pages} ({total} total)  ║\033[0m")
+        print(f"\033[1;36m╠══════════════════════════════════════════════════════════════════════════════╣\033[0m")
+        print(f"\033[1;36m║\033[0m  \033[1;37m{'#':<4} {'Date':<22} {'Words':>6}  {'Tags':<30}\033[0m        \033[1;36m║\033[0m")
+        print(f"\033[1;36m║\033[0m  {'─'*4} {'─'*22} {'─'*6}  {'─'*30}        \033[1;36m║\033[0m")
+
+        entries_on_page = []
+        for i, f in enumerate(files[start_idx:end_idx], start=1):
+            try:
+                date_str = f.stem
+                date_obj = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
+                day_name = date_obj.strftime("%A")
+                content = f.read_text(encoding='utf-8')
+                words = len(content.split())
+
+                tags = []
+                for line in content.splitlines():
+                    if line.lower().startswith('tags:'):
+                        tags = [t.strip() for t in line[5:].split() if t.strip()]
+                        break
+                tag_str = " ".join(tags) if tags else "\033[90m—\033[0m"
+                if get_visible_len(tag_str) > 28:
+                    tag_str = ANSI_ESCAPE.sub('', tag_str)[:25] + "..."
+
+                today = datetime.date.today()
+                if date_obj == today:
+                    marker = "\033[1;32m●\033[0m"
+                elif date_obj == today - datetime.timedelta(days=1):
+                    marker = "\033[1;33m●\033[0m"
+                else:
+                    marker = "\033[90m○\033[0m"
+
+                line_text = f"  {marker} \033[1m{i:<3}\033[0m {date_str} ({day_name[:3]:<3})       {words:>5}w  {tag_str}"
+                entries_on_page.append((f, date_str))
+                # Pad to box width
+                vis = get_visible_len(line_text)
+                pad = max(0, 77 - vis)
+                print(f"\033[1;36m║\033[0m{line_text}{' '*pad}\033[1;36m║\033[0m")
+            except Exception:
+                entries_on_page.append((f, f.stem))
+                continue
+
+        # Fill remaining rows to keep box clean
+        for _ in range(page_size - len(entries_on_page)):
+            print(f"\033[1;36m║\033[0m{' '*78}\033[1;36m║\033[0m")
+
+        print(f"\033[1;36m╠══════════════════════════════════════════════════════════════════════════════╣\033[0m")
+        print(f"\033[1;36m║\033[0m  \033[90mType a number (1-{len(entries_on_page)}) to READ an entry.                                 \033[0m\033[1;36m║\033[0m")
+        nav_hints = []
+        if page > 1:
+            nav_hints.append("'p' = prev page")
+        if page < total_pages:
+            nav_hints.append("'n' = next page")
+        nav_hints.append("'q' = back")
+        nav_str = "  " + "  |  ".join(nav_hints)
+        vis = get_visible_len(nav_str)
+        pad = max(0, 78 - vis)
+        print(f"\033[1;36m║\033[0m{nav_str}{' '*pad}\033[1;36m║\033[0m")
+        print(f"\033[1;36m╚══════════════════════════════════════════════════════════════════════════════╝\033[0m")
+
+        try:
+            choice = input("\n\033[1;36m[browse]>\033[0m ").strip().lower()
+        except (KeyboardInterrupt, EOFError):
+            break
+
+        if choice in ('q', 'quit', 'back', 'exit', ''):
+            break
+        elif choice in ('n', 'next'):
+            page += 1
+        elif choice in ('p', 'prev', 'previous'):
+            page -= 1
+        elif choice.isdigit():
+            num = int(choice)
+            if 1 <= num <= len(entries_on_page):
+                _, ds = entries_on_page[num - 1]
+                os.system('cls' if os.name == 'nt' else 'clear')
+                view_journal(journal_path, ds)
+                try:
+                    sub = input("\033[90m[e]dit  [d]elete  [Enter] back to list: \033[0m").strip().lower()
+                except (KeyboardInterrupt, EOFError):
+                    sub = ''
+                if sub in ('e', 'edit'):
+                    edit_journal(journal_path, ds)
+                elif sub in ('d', 'delete'):
+                    delete_journal(journal_path, ds)
+                    files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+            else:
+                pass
+        else:
+            pass
+
 # Render Heatmap and Detailed Stats
 def show_stats(journal_path):
     print(f"\n\033[1;36m=== Journal Statistics & Activity ===\033[0m\n")
@@ -682,22 +1055,30 @@ def print_help():
     print(f"""\033[1;36mmkjournal (mkj) - Offline Markdown Journaling CLI v{VERSION}\033[0m
 
 \033[1mUsage:\033[0m
-  mkj               Open the interactive dashboard
-  mkj new           Create/edit today's journal entry
-  mkj new YYYY-MM-DD Create/edit a journal entry for a specific date
-  mkj search <term> Full-text case-insensitive search across entries
-  mkj tag <tag>     Append a tag to today's entry (e.g. mkj tag projectX)
-  mkj stats         Display writing heatmap and detailed statistics
-  mkj sync          Git commit and push/pull updates
-  mkj config        Show current configurations
+  mkj                  Open the interactive dashboard
+  mkj new              Create/edit today's journal entry
+  mkj new YYYY-MM-DD   Create/edit entry for a specific date
+  mkj list             List all journal entries (paginated)
+  mkj list <page>      Show a specific page of entries
+  mkj view             View today's journal entry in the terminal
+  mkj view YYYY-MM-DD  View a specific entry with formatted output
+  mkj edit YYYY-MM-DD  Edit a past journal entry
+  mkj delete YYYY-MM-DD Delete a journal entry (with confirmation)
+  mkj search <term>    Full-text case-insensitive search across entries
+  mkj tag <tag>        Append a tag to today's entry (e.g. mkj tag projectX)
+  mkj stats            Display writing heatmap and detailed statistics
+  mkj sync             Git commit and push/pull updates
+  mkj export           Export all journals to a single Markdown file
+  mkj export txt       Export all journals as plain text
+  mkj config           Show current configurations
   mkj config set <key> <value>  Set config option (e.g. editor "code --wait")
-  mkj help          Display this help information
+  mkj help             Display this help information
 """)
 
 # Interactive Dashboard TUI Loop
 def run_interactive_tui(journal_path):
     selected_idx = 0
-    menu_options = ["New Entry", "Search Journals", "View Stats", "Add Tag", "Git Sync", "Exit"]
+    menu_options = ["New Entry", "Browse Entries", "Search", "View Stats", "Add Tag", "Git Sync", "Export", "Exit"]
     command_buffer = ""
     status_msg = ""
     status_is_err = False
@@ -824,12 +1205,12 @@ def run_interactive_tui(journal_path):
             else:
                 menu_items.append(f"  [{num}] {opt}")
                 
-        row1_str = "   ".join(menu_items[:3])
-        row2_str = "   ".join(menu_items[3:])
-        screen.append(f"║  {pad_str(row1_str, 74)}  ║")
-        screen.append(f"║  {pad_str(row2_str, 74)}  ║")
-        screen.append("║  Use arrow keys or [1-6] to select. Press Enter to execute.                  ║")
-        screen.append("║  Or type commands directly below (e.g., 'search bug', 'tag coding').         ║")
+        row1_str = "  ".join(menu_items[:4])
+        row2_str = "  ".join(menu_items[4:])
+        screen.append(f"║ {pad_str(row1_str, 76)} ║")
+        screen.append(f"║ {pad_str(row2_str, 76)} ║")
+        screen.append("║  Use arrow keys or [1-8] to select. Press Enter to execute.                  ║")
+        screen.append("║  Or type commands below (e.g., 'search bug', 'view 2026-07-10').             ║")
         screen.append("╚══════════════════════════════════════════════════════════════════════════════╝")
         
         if status_msg:
@@ -870,20 +1251,28 @@ def run_interactive_tui(journal_path):
                 
                 if action == "New Entry":
                     create_journal_entry(journal_path)
-                elif action == "Search Journals":
+                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Browse Entries":
+                    browse_journals_interactive(journal_path)
+                elif action == "Search":
                     query = input("\nEnter search query: ").strip()
                     if query:
                         search_journals(journal_path, query)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "View Stats":
                     show_stats(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "Add Tag":
                     tag = input("\nEnter tag name: ").strip()
                     if tag:
                         add_tag(journal_path, tag)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "Git Sync":
                     git_sync(journal_path)
-                    
-                input("\nPress Enter to return to Dashboard...")
+                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Export":
+                    export_journals(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
         elif key == 'enter':
             if command_buffer.strip():
                 cmd_parts = command_buffer.strip().split(maxsplit=1)
@@ -895,27 +1284,49 @@ def run_interactive_tui(journal_path):
                 
                 if cmd == 'new':
                     create_journal_entry(journal_path, arg if arg else None)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd in ('browse', 'list', 'ls'):
+                    browse_journals_interactive(journal_path)
+                elif cmd == 'view':
+                    view_journal(journal_path, arg if arg else None)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'edit':
+                    edit_journal(journal_path, arg if arg else None)
+                    input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'search':
                     if arg:
                         search_journals(journal_path, arg)
                     else:
                         print("Error: search command requires a search term. e.g. search bug")
+                    input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'stats':
                     show_stats(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'tag':
                     if arg:
                         add_tag(journal_path, arg)
                     else:
                         print("Error: tag command requires a tag name. e.g. tag work")
+                    input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'sync':
                     git_sync(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'delete':
+                    if arg:
+                        delete_journal(journal_path, arg)
+                    else:
+                        print("Error: delete command requires a date. e.g. delete 2026-07-01")
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'export':
+                    export_journals(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'exit':
                     break
                 else:
-                    print(f"Unknown command: '{cmd}'. Available: new, search, stats, tag, sync, exit")
+                    print(f"Unknown command: '{cmd}'. Try: new, browse, view, edit, search, stats, tag, sync, delete, export, exit")
+                    input("\nPress Enter to return to Dashboard...")
                     
                 command_buffer = ""
-                input("\nPress Enter to return to Dashboard...")
             else:
                 action = menu_options[selected_idx]
                 if action == "Exit":
@@ -926,20 +1337,28 @@ def run_interactive_tui(journal_path):
                 
                 if action == "New Entry":
                     create_journal_entry(journal_path)
-                elif action == "Search Journals":
+                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Browse Entries":
+                    browse_journals_interactive(journal_path)
+                elif action == "Search":
                     query = input("\nEnter search query: ").strip()
                     if query:
                         search_journals(journal_path, query)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "View Stats":
                     show_stats(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "Add Tag":
                     tag = input("\nEnter tag name: ").strip()
                     if tag:
                         add_tag(journal_path, tag)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "Git Sync":
                     git_sync(journal_path)
-                    
-                input("\nPress Enter to return to Dashboard...")
+                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Export":
+                    export_journals(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
         elif key == 'backspace':
             command_buffer = command_buffer[:-1]
         elif key == 'esc':
@@ -963,6 +1382,25 @@ def main():
     if cmd == 'new':
         date_arg = sys.argv[2] if len(sys.argv) > 2 else None
         create_journal_entry(journal_path, date_arg)
+    elif cmd in ('list', 'ls'):
+        page = 1
+        if len(sys.argv) > 2:
+            try:
+                page = int(sys.argv[2])
+            except ValueError:
+                page = 1
+        list_journals(journal_path, page=page)
+    elif cmd == 'view':
+        date_arg = sys.argv[2] if len(sys.argv) > 2 else None
+        view_journal(journal_path, date_arg)
+    elif cmd == 'edit':
+        date_arg = sys.argv[2] if len(sys.argv) > 2 else None
+        edit_journal(journal_path, date_arg)
+    elif cmd == 'delete':
+        if len(sys.argv) < 3:
+            print("Error: Please specify a date. Usage: mkj delete YYYY-MM-DD")
+            sys.exit(1)
+        delete_journal(journal_path, sys.argv[2])
     elif cmd == 'search':
         if len(sys.argv) < 3:
             print("Error: Please provide a search query. Usage: mkj search <query>")
@@ -979,6 +1417,14 @@ def main():
         add_tag(journal_path, tag)
     elif cmd == 'sync':
         git_sync(journal_path)
+    elif cmd == 'export':
+        fmt = "md"
+        if len(sys.argv) > 2 and sys.argv[2].lower() in ('txt', 'text'):
+            fmt = "txt"
+        output_path = None
+        if len(sys.argv) > 3:
+            output_path = sys.argv[3]
+        export_journals(journal_path, output_file=output_path, fmt=fmt)
     elif cmd == 'config':
         config = read_config()
         if len(sys.argv) == 2:
