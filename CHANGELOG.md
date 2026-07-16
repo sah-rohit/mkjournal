@@ -5,6 +5,19 @@ All notable changes to **mkjournal** will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.2.0] - 2026-07-16
+
+### Added
+- **Full Character-Buffer CLI Text Editor** — Navigate using arrow keys, jump to start/end (`Home`/`End`), edit any line, indent with `Tab`, and trigger Save/Discard prompt on `Esc` or `Ctrl+S`.
+- **Project/Notebook Switcher** — Switch active journal directory using TUI project switcher (`[8] Projects`) or CLI `mkj project <name>`.
+- **Internal Manual & Guides** — Added offline Guide (`mkj guide`), About (`mkj about`), and Changelog (`mkj changelog`) rendered directly inside TUI.
+- **htop-Style Metric progress bars** — Color-coded metrics panel representing streak, word goal, monthly stats, uptime, and shell name.
+- **Consolidator Export/Import** — Support exporting in Markdown, plain text, JSON, and CSV formats. Support importing notes/folders.
+
+### Fixed
+- **Flicker-Free Rendering** — Replaced subprocess console clears with in-place terminal overwrite (`\033[H`), eliminating visual refreshing.
+- **Menu Option Splitting** — Moved menu options to 3 rows of options (Row 1: New Entry, Browse Entries, Search; Row 2: View Stats, Add Tag, Git Sync; Row 3: Import/Export, Projects, Manual/About, Exit) to prevent option truncation.
+
 ## [1.1.0] - 2026-07-15
 
 ### Added

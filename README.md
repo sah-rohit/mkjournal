@@ -36,13 +36,15 @@
 | # | Feature | Description |
 |:-:|:---|:---|
 | 1 | **📝 New Entry** | Creates `~/journals/YYYY-MM-DD.md` with a timestamped header and opens the built-in CLI editor |
-| 2 | **📚 Browse & Read** | Interactive paginated browser to view, edit, or delete any past entry |
+| 2 | **📚 Browse & Read** | Interactive paginated browser with real-time syntax highlighted side-by-side previews |
 | 3 | **🔍 Full-Text Search** | Blazing-fast regex search across all entries with highlighted matches and line numbers |
 | 4 | **📊 Activity Heatmap** | GitHub-style 90-day calendar showing writing frequency with color-coded intensity |
 | 5 | **🏷️ Tagging System** | Append `#hashtags` to entries for organization and filtering |
 | 6 | **🔄 Git Auto-Sync** | Every save auto-commits; `mkj sync` pushes/pulls to your remote repository |
-| 7 | **📤 Export** | Export all entries to a single Markdown or plain text file |
-| 8 | **⚙️ Configurable** | Custom journal directory, editor preference, and sync toggle |
+| 7 | **📁 Project Selector**| Configure and switch between multiple journal notebooks/directories (`mkj project`) |
+| 8 | **📖 Manual & Guides**  | Comprehensive built-in guides: User Guide, About Project, and Version Changelog |
+| 9 | **📤 Export / Import** | Export entries to Markdown, JSON, CSV, or TXT; import notes from existing folders |
+| 10| **⚙️ Configurable** | Custom journal directory, editor preference, and sync toggle |
 
 ---
 
@@ -193,8 +195,13 @@ After setup, use `mkj` from any terminal window.
 | `mkj tag <name>` | Append a `#hashtag` to today's entry |
 | `mkj stats` | Display 90-day heatmap and writing metrics |
 | `mkj sync` | Git commit + push/pull with remote |
-| `mkj export` | Export all entries as Markdown |
-| `mkj export txt` | Export all entries as plain text |
+| `mkj import <path>` | Import notes from a directory or single file |
+| `mkj export <format>`| Export all entries to `md`, `txt`, `json`, or `csv` |
+| `mkj project <name>` | Switch current active project or notebook |
+| `mkj guide` | Display offline User Manual and Guide |
+| `mkj about` | About the mkjournal design and philosophy |
+| `mkj changelog` | View version changelog releases log |
+| `mkj reset-data` | Wipe all journal entries and configurations |
 | `mkj config` | View current configuration |
 | `mkj config set <key> <value>` | Update a setting |
 | `mkj help` | Show usage information |
