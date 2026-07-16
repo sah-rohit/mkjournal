@@ -89,7 +89,11 @@ def read_config():
     default_config = {
         "journal_dir": str(Path.home() / "journals"),
         "editor": "cli",
-        "git_sync": True
+        "git_sync": True,
+        "projects": {
+            "default": str(Path.home() / "journals")
+        },
+        "current_project": "default"
     }
     if config_path.exists():
         try:
@@ -97,8 +101,13 @@ def read_config():
             # Auto-migrate old default 'notepad' to 'cli' for console editing
             if user_config.get('editor') == 'notepad':
                 user_config['editor'] = 'cli'
-                config_path.write_text(json.dumps(user_config, indent=2), encoding='utf-8')
+            if 'projects' not in user_config:
+                user_config['projects'] = {"default": user_config.get('journal_dir', str(Path.home() / "journals"))}
+            if 'current_project' not in user_config:
+                user_config['current_project'] = "default"
             default_config.update(user_config)
+            # Write back configuration changes to ensure consistency
+            config_path.write_text(json.dumps(default_config, indent=2), encoding='utf-8')
         except Exception:
             pass
     return default_config
@@ -1344,6 +1353,196 @@ def browse_journals_interactive(journal_path):
                 if selected_idx >= len(files) - start_idx:
                     selected_idx = max(0, len(files) - start_idx - 1)
 
+# Project/Notebook Switcher Logic
+def switch_project(journal_path, project_name):
+    config = read_config()
+    project_name = project_name.strip().lower()
+    
+    if project_name not in config['projects']:
+        print(f"Project '{project_name}' does not exist.")
+        try:
+            path_str = input(f"Enter directory path for project '{project_name}': ").strip()
+        except (KeyboardInterrupt, EOFError):
+            print("\nCancelled.")
+            return
+        if not path_str:
+            print("Cancelled.")
+            return
+        path = Path(path_str).expanduser().resolve()
+        path.mkdir(parents=True, exist_ok=True)
+        config['projects'][project_name] = str(path)
+        
+    config['current_project'] = project_name
+    config['journal_dir'] = config['projects'][project_name]
+    save_config(config)
+    print(f"\033[1;32m✓ Switched to project '{project_name}' -> {config['journal_dir']}\033[0m")
+
+# Project selection TUI Submenu
+def show_projects_tui(journal_path):
+    while True:
+        config = read_config()
+        projects = config['projects']
+        curr = config['current_project']
+        
+        sys.stdout.write("\033[H\033[2J")
+        sys.stdout.flush()
+        print("╔══════════════════════════════════════════════════════════════════════════════╗")
+        print("║ 📂 SWITCH PROJECT / NOTEBOOK                                                 ║")
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        
+        project_names = list(projects.keys())
+        for idx, name in enumerate(project_names, start=1):
+            path = projects[name]
+            marker = "➔ \033[1;32m[Active]\033[0m" if name == curr else "  "
+            line = f" {marker} [{idx}] {name:<15} -> {path}"
+            print(f"║ {pad_str(line, 76)} ║")
+            
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        print("║ Options:                                                                     ║")
+        print("║   Type number to switch to that project                                      ║")
+        print("║   Type 'add <name>' to configure and switch to a new project                 ║")
+        print("║   Type 'back' or 'q' to return to dashboard                                  ║")
+        print("╚══════════════════════════════════════════════════════════════════════════════╝")
+        
+        try:
+            choice = input("\n[projects]> ").strip()
+        except (KeyboardInterrupt, EOFError):
+            break
+            
+        if not choice:
+            continue
+            
+        choice_lower = choice.lower()
+        if choice_lower in ('q', 'back', 'quit', 'exit'):
+            break
+        elif choice_lower.startswith('add '):
+            name = choice[4:].strip().lower()
+            if name:
+                switch_project(journal_path, name)
+                input("\nPress Enter to continue...")
+        elif choice.isdigit():
+            idx = int(choice)
+            if 1 <= idx <= len(project_names):
+                switch_project(journal_path, project_names[idx - 1])
+                input("\nPress Enter to continue...")
+
+# User Manual
+def show_manual():
+    sys.stdout.write("\033[H\033[2J")
+    sys.stdout.flush()
+    print("""╔══════════════════════════════════════════════════════════════════════════════╗
+║ 📖 USER MANUAL & COMMAND REFERENCE                                           ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║                                                                              ║
+║  COMMANDS:                                                                   ║
+║    mkj                  Open the interactive dashboard                       ║
+║    mkj new              Create/edit today's journal entry                    ║
+║    mkj new YYYY-MM-DD   Create/edit entry for a specific date                ║
+║    mkj list             List all journal entries (paginated)                 ║
+║    mkj view YYYY-MM-DD  View a specific entry with formatted output          ║
+║    mkj edit YYYY-MM-DD  Edit a past journal entry                            ║
+║    mkj delete YYYY-MM-DD Delete a journal entry                              ║
+║    mkj search <term>    Search terms across entries                          ║
+║    mkj tag <tag>        Append tag to today's entry                          ║
+║    mkj sync             Git commit and push/pull updates                     ║
+║    mkj import <path>    Import from folder or file                           ║
+║    mkj export <format>  Export to md, txt, json, or csv                      ║
+║    mkj reset-data       Wipe all data and config                             ║
+║                                                                              ║
+║  KEYBOARD SHORTCUTS (BUILT-IN TERMINAL EDITOR):                              ║
+║    Arrow Keys           Move cursor around the character grid                ║
+║    Enter                Insert a new line (auto-bullet if bulleted)          ║
+║    Backspace / Delete   Delete characters / merge lines                      ║
+║    Tab                  Insert 4 spaces indentation                          ║
+║    Home / End           Move cursor to start / end of current line           ║
+║    Esc / Ctrl+S         Open Save / Discard prompt menu                      ║
+║                                                                              ║
+╚══════════════════════════════════════════════════════════════════════════════╝""")
+    input("\nPress Enter to return...")
+
+# Project Description
+def show_about():
+    sys.stdout.write("\033[H\033[2J")
+    sys.stdout.flush()
+    print("""╔══════════════════════════════════════════════════════════════════════════════╗
+║ 📓 ABOUT MKJOURNAL                                                           ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║                                                                              ║
+║  Philosophy:                                                                 ║
+║    Notion and Obsidian are feature-rich, but opening a GUI app to jot down   ║
+║    a standup update disrupts workflow. mkjournal provides a minimalist,      ║
+║    blazing-fast command-line interface.                                      ║
+║                                                                              ║
+║  Offline First:                                                              ║
+║    All journal files are saved locally on your drive as simple Markdown      ║
+║    files, giving you full control over your thoughts.                        ║
+║                                                                              ║
+║  Git Integration:                                                            ║
+║    Every time you save or modify an entry, mkjournal auto-commits the changes║
+║    to a local Git repository, providing free version history out-of-the-box.║
+║                                                                              ║
+║  Zero Dependencies:                                                          ║
+║    Built entirely using the Python standard library, requiring no pip        ║
+║    package installations.                                                    ║
+║                                                                              ║
+╚══════════════════════════════════════════════════════════════════════════════╝""")
+    input("\nPress Enter to return...")
+
+# Changelog
+def show_changelog():
+    sys.stdout.write("\033[H\033[2J")
+    sys.stdout.flush()
+    print("""╔══════════════════════════════════════════════════════════════════════════════╗
+║ 📜 VERSION CHANGELOG HISTORY                                                 ║
+╠══════════════════════════════════════════════════════════════════════════════╣
+║                                                                              ║
+║  v1.2.0 - Premium Upgrades                                                   ║
+║    • Added fully interactive character-buffer terminal text editor.          ║
+║    • Redesigned layout with htop metric monitors and directory tree.         ║
+║    • Dual pane preview browser.                                              ║
+║    • Consolidator Export to md, txt, json, csv and file/folder Import.       ║
+║                                                                              ║
+║  v1.1.0 - Navigation & Browsing                                              ║
+║    • Added command line and TUI entries list browser.                        ║
+║    • Added formatted terminal viewer.                                        ║
+║    • Safe deletion with metadata preview and confirmation.                   ║
+║                                                                              ║
+║  v1.0.0 - Initial Release                                                    ║
+║    • Main interactive TUI loop.                                              ║
+║    • Heatmap calculations, streak, and tag counters.                         ║
+║    • Git commits wrapper hooks.                                              ║
+║                                                                              ║
+╚══════════════════════════════════════════════════════════════════════════════╝""")
+    input("\nPress Enter to return...")
+
+# Manual Submenu
+def show_manual_sub_tui():
+    while True:
+        sys.stdout.write("\033[H\033[2J")
+        sys.stdout.flush()
+        print("╔══════════════════════════════════════════════════════════════════════════════╗")
+        print("║ 📖 MANUAL, ABOUT & HISTORY                                                   ║")
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        print("║  [1] User Manual / Guide                                                     ║")
+        print("║  [2] About mkjournal                                                         ║")
+        print("║  [3] Version Changelog                                                       ║")
+        print("║  [4] Back to Dashboard                                                       ║")
+        print("╚══════════════════════════════════════════════════════════════════════════════╝")
+        
+        try:
+            choice = input("\n[manual]> ").strip()
+        except (KeyboardInterrupt, EOFError):
+            break
+            
+        if choice == '1':
+            show_manual()
+        elif choice == '2':
+            show_about()
+        elif choice == '3':
+            show_changelog()
+        elif choice in ('4', 'q', 'back', 'exit'):
+            break
+
 # Render Heatmap and Detailed Stats
 def show_stats(journal_path):
     print(f"\n\033[1;36m=== Journal Statistics & Activity ===\033[0m\n")
@@ -1440,6 +1639,10 @@ def print_help():
   mkj sync             Git commit and push/pull updates
   mkj import <path>    Import entry file or folder containing .md files
   mkj export <format>  Export to md, txt, json, or csv
+  mkj project <name>   Switch current active project/notebook directory
+  mkj guide            Show the offline User Manual and Guide
+  mkj about            About the mkjournal design and philosophy
+  mkj changelog        Show version history releases log
   mkj reset-data       Wipe all journal entries and configurations
   mkj config           Show current configurations
   mkj config set <key> <value>  Set config option (e.g. editor "code --wait")
@@ -1451,7 +1654,7 @@ def run_interactive_tui(journal_path):
     selected_idx = 0
     menu_options = [
         "New Entry", "Browse Entries", "Search", "View Stats", "Add Tag",
-        "Git Sync", "Import", "Export", "Reset Data", "Exit"
+        "Git Sync", "Import/Export", "Projects", "Manual/About", "Exit"
     ]
     command_buffer = ""
     status_msg = ""
@@ -1466,13 +1669,19 @@ def run_interactive_tui(journal_path):
         "╚═╝     ╚═╝╚═╝  ╚═╝  ╚════╝  ╚═════╝  ╚═════╝ ╚═╝  ╚═╝╚═╝  ╚═══╝╚═╝  ╚═╝╚══════╝"
     ]
 
+    # Clean clear screen on startup
+    sys.stdout.write("\033[2J\033[H")
+    sys.stdout.flush()
+
     while True:
-        # 1. Calculate htop resource metrics
+        # Re-resolve journal path inside loop in case project changes
+        journal_path = get_journal_path()
+
+        # 1. Calculate metrics
         streak = calculate_streak(journal_path)
         total_entries = len(list(journal_path.glob("????-??-??.md")))
         git_status = get_git_status(journal_path)
         
-        # Total lifetime words
         total_words = 0
         for f in journal_path.glob("????-??-??.md"):
             try:
@@ -1480,7 +1689,6 @@ def run_interactive_tui(journal_path):
             except Exception:
                 pass
 
-        # Words written today
         today_str = datetime.date.today().strftime('%Y-%m-%d')
         today_file = journal_path / f"{today_str}.md"
         words_today = 0
@@ -1492,7 +1700,6 @@ def run_interactive_tui(journal_path):
             except Exception:
                 pass
 
-        # Entries this month
         entries_month = 0
         thirty_days_ago = datetime.date.today() - datetime.timedelta(days=30)
         for f in journal_path.glob("????-??-??.md"):
@@ -1503,7 +1710,6 @@ def run_interactive_tui(journal_path):
             except ValueError:
                 pass
 
-        # Get system uptime
         uptime_str = "Unknown"
         if os.name == 'nt':
             try:
@@ -1530,7 +1736,6 @@ def run_interactive_tui(journal_path):
 
         shell_name = os.path.basename(os.environ.get('SHELL', os.environ.get('COMSPEC', 'unknown'))).lower()
 
-        # Build screen list
         screen = []
         screen.append("\033[36m")
         for line in logo:
@@ -1538,43 +1743,38 @@ def run_interactive_tui(journal_path):
         screen.append("\033[0m")
         screen.append(f"  \033[1;36mmkjournal v{VERSION}\033[0m | Offline Version-Controlled Markdown Diary\n")
         
-        # 1. htop Metrics Panel
+        # 1. Metrics Panel (3-row layout to save space)
         screen.append("╔══════════════════════════════════════════════════════════════════════════════╗")
         screen.append("║ METRICS & RESOURCE MONITOR                                                   ║")
         screen.append("╠══════════════════════════════════════════════════════════════════════════════╣")
         
         bar_str = get_resource_bar(streak, 7, width=16)
-        line1_r = f"Uptime: {uptime_str}"
-        line1_l = f" STR {bar_str} {streak}/7d streak"
-        screen.append(f"║ {pad_str(line1_l, 45)} {pad_str(line1_r, 30)} ║")
-        
         bar_w = get_resource_bar(words_today, 500, width=16)
-        line2_r = f"Git:    {git_status}"
-        line2_l = f" WRD {bar_w} {words_today}/500w today"
-        screen.append(f"║ {pad_str(line2_l, 45)} {pad_str(line2_r, 30)} ║")
+        line1_l = f" STR {bar_str} {streak}/7d streak"
+        line1_r = f" WRD {bar_w} {words_today}/500w today"
+        screen.append(f"║ {pad_str(line1_l, 38)}║{pad_str(line1_r, 38)} ║")
         
         bar_e = get_resource_bar(entries_month, 20, width=16)
-        line3_r = f"Python: {sys.version.split()[0]}"
-        line3_l = f" ENT {bar_e} {entries_month}/20d entries"
-        screen.append(f"║ {pad_str(line3_l, 45)} {pad_str(line3_r, 30)} ║")
-        
         bar_m = get_resource_bar(total_words, 10000, width=16)
-        line4_r = f"Shell:  {shell_name}"
-        line4_l = f" MIL {bar_m} {total_words}/10kw total"
-        screen.append(f"║ {pad_str(line4_l, 45)} {pad_str(line4_r, 30)} ║")
+        line2_l = f" ENT {bar_e} {entries_month}/20d entries"
+        line2_r = f" MIL {bar_m} {total_words}/10kw total"
+        screen.append(f"║ {pad_str(line2_l, 38)}║{pad_str(line2_r, 38)} ║")
+        
+        line3_text = f" Git: {git_status}  |  Uptime: {uptime_str}  |  Py: {sys.version.split()[0]}  |  Sh: {shell_name}"
+        screen.append(f"║ {pad_str(line3_text, 76)} ║")
         screen.append("╚══════════════════════════════════════════════════════════════════════════════╝")
 
-        # 2. Side-by-side: Sidebar tree and Heatmap Grid
+        # 2. Side-by-side tree & heatmap grid (11 rows total)
         screen.append("╔═══════════════════════════╦══════════════════════════════════════════════════╗")
         screen.append(f"║ {pad_str('  DIRECTORY EXPLORER', 25)} ║ {pad_str('  JOURNAL HEALTH & RECENTS', 48)} ║")
         screen.append("╠═══════════════════════════╬══════════════════════════════════════════════════╣")
 
-        # Left: tree explorer rows
-        sidebar_lines = get_sidebar_tree(journal_path, max_rows=13)
-        while len(sidebar_lines) < 13:
+        # Sidebar tree rows (up to 7 rows)
+        sidebar_lines = get_sidebar_tree(journal_path, max_rows=7)
+        while len(sidebar_lines) < 7:
             sidebar_lines.append("")
 
-        # Right: month label, heatmap grid, divider, and recent list
+        # Right rows (up to 7 rows)
         right_lines = []
         
         # Month Label Row
@@ -1603,7 +1803,7 @@ def run_interactive_tui(journal_path):
         
         # Grid rows
         row_labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
-        for row in range(7):
+        for row in range(5): # Print 5 rows of heatmap to keep TUI compact
             label = row_labels[row] if row % 2 == 1 else "   "
             grid_line = f" {label} "
             for col in range(13):
@@ -1612,30 +1812,18 @@ def run_interactive_tui(journal_path):
             right_lines.append(grid_line)
             
         right_lines.append(" Less \033[90m■\033[0m \033[38;2;14;68;32m■\033[0m \033[38;2;37;145;61m■\033[0m \033[38;2;83;213;107m■\033[0m \033[38;2;57;255;20m■\033[0m More")
-        right_lines.append("─" * 48)
-        
-        # Recents
-        recent_entries = get_recent_entries(journal_path, count=2)
-        right_lines.append("\033[1mRECENT ENTRIES:\033[0m")
-        for item in recent_entries:
-            tags = item['tags']
-            if len(tags) > 20:
-                tags = tags[:17] + "..."
-            tag_str = f"\033[95m{tags}\033[0m" if tags != "-" else "-"
-            right_lines.append(f" • {item['date']}: {item['words']:>3}w | {tag_str}")
 
-        while len(right_lines) < 13:
+        while len(right_lines) < 7:
             right_lines.append("")
 
-        # Merge columns into screen
-        for i in range(13):
+        for i in range(7):
             left_p = pad_str(sidebar_lines[i], 25)
             right_p = pad_str(right_lines[i], 48)
             screen.append(f"║ {left_p} ║ {right_p} ║")
 
         screen.append("╚═══════════════════════════╩══════════════════════════════════════════════════╝")
 
-        # 3. Interactive Menu
+        # 3. Interactive Menu (3 rows of options to guarantee it never cuts off)
         screen.append("╔══════════════════════════════════════════════════════════════════════════════╗")
         screen.append("║ COMMAND MENU                                                                 ║")
         screen.append("╠══════════════════════════════════════════════════════════════════════════════╣")
@@ -1648,10 +1836,12 @@ def run_interactive_tui(journal_path):
             else:
                 menu_items.append(f"  [{num}] {opt}")
                 
-        row1_str = "  ".join(menu_items[:5])
-        row2_str = "  ".join(menu_items[5:])
+        row1_str = "  ".join(menu_items[:3])
+        row2_str = "  ".join(menu_items[3:6])
+        row3_str = "  ".join(menu_items[6:])
         screen.append(f"║ {pad_str(row1_str, 76)} ║")
         screen.append(f"║ {pad_str(row2_str, 76)} ║")
+        screen.append(f"║ {pad_str(row3_str, 76)} ║")
         screen.append("║  Use arrow keys or [1-10] to select. Press Enter to execute.                 ║")
         screen.append("║  Or type commands below (e.g., 'search bug', 'import C:\\MyNotes').          ║")
         screen.append("╚══════════════════════════════════════════════════════════════════════════════╝")
@@ -1664,7 +1854,8 @@ def run_interactive_tui(journal_path):
             
         screen.append(f"[mkj]> {command_buffer}█")
         
-        os.system('cls' if os.name == 'nt' else 'clear')
+        # Redraw in-place instantly (completely eliminates flashing/flickering)
+        sys.stdout.write("\033[H")
         sys.stdout.write("\n".join(screen))
         sys.stdout.flush()
         
@@ -1676,9 +1867,9 @@ def run_interactive_tui(journal_path):
         status_is_err = False
         
         if key == 'up':
-            selected_idx = (selected_idx - 5) % len(menu_options)
+            selected_idx = (selected_idx - 3) % len(menu_options)
         elif key == 'down':
-            selected_idx = (selected_idx + 5) % len(menu_options)
+            selected_idx = (selected_idx + 3) % len(menu_options)
         elif key == 'left':
             selected_idx = (selected_idx - 1) % len(menu_options)
         elif key == 'right':
@@ -1689,7 +1880,7 @@ def run_interactive_tui(journal_path):
             if action == "Exit":
                 break
             else:
-                sys.stdout.write("\033[H\033[J")
+                sys.stdout.write("\033[H\033[2J")
                 sys.stdout.flush()
                 
                 if action == "New Entry":
@@ -1713,22 +1904,35 @@ def run_interactive_tui(journal_path):
                 elif action == "Git Sync":
                     git_sync(journal_path)
                     input("\nPress Enter to return to Dashboard...")
-                elif action == "Import":
-                    run_tui_import(journal_path)
+                elif action == "Import/Export":
+                    sys.stdout.write("\033[H\033[2J")
+                    sys.stdout.flush()
+                    print("╔══════════════════════════════════════════════════════════════════════════════╗")
+                    print("║ 📤 IMPORT / EXPORT DATA MANAGER                                              ║")
+                    print("╠══════════════════════════════════════════════════════════════════════════════╣")
+                    print("║  [1] Import journals from folder or file                                     ║")
+                    print("║  [2] Export journals (Markdown, plain text, JSON, CSV)                       ║")
+                    print("╚══════════════════════════════════════════════════════════════════════════════╝")
+                    sub_ch = input("\n[import/export]> ").strip()
+                    if sub_ch == '1':
+                        run_tui_import(journal_path)
+                    elif sub_ch == '2':
+                        run_tui_export(journal_path)
                     input("\nPress Enter to return to Dashboard...")
-                elif action == "Export":
-                    run_tui_export(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
-                elif action == "Reset Data":
-                    reset_data(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Projects":
+                    show_projects_tui(journal_path)
+                elif action == "Manual/About":
+                    show_manual_sub_tui()
+                # Redraw cleanly on return
+                sys.stdout.write("\033[2J\033[H")
+                sys.stdout.flush()
         elif key == 'enter':
             if command_buffer.strip():
                 cmd_parts = command_buffer.strip().split(maxsplit=1)
                 cmd = cmd_parts[0].lower()
                 arg = cmd_parts[1] if len(cmd_parts) > 1 else ""
                 
-                sys.stdout.write("\033[H\033[J")
+                sys.stdout.write("\033[H\033[2J")
                 sys.stdout.flush()
                 
                 if cmd == 'new':
@@ -1781,19 +1985,33 @@ def run_interactive_tui(journal_path):
                 elif cmd in ('reset', 'reset-data'):
                     reset_data(journal_path)
                     input("\nPress Enter to return to Dashboard...")
+                elif cmd in ('project', 'projects'):
+                    if arg:
+                        switch_project(journal_path, arg)
+                    else:
+                        show_projects_tui(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd in ('guide', 'manual'):
+                    show_manual()
+                elif cmd == 'about':
+                    show_about()
+                elif cmd == 'changelog':
+                    show_changelog()
                 elif cmd == 'exit':
                     break
                 else:
-                    print(f"Unknown command: '{cmd}'. Try: new, browse, view, edit, search, stats, tag, sync, delete, export, reset, exit")
+                    print(f"Unknown command: '{cmd}'. Try: new, browse, view, edit, search, stats, tag, sync, delete, export, reset, project, guide, about, changelog, exit")
                     input("\nPress Enter to return to Dashboard...")
                     
                 command_buffer = ""
+                sys.stdout.write("\033[2J\033[H")
+                sys.stdout.flush()
             else:
                 action = menu_options[selected_idx]
                 if action == "Exit":
                     break
                     
-                sys.stdout.write("\033[H\033[J")
+                sys.stdout.write("\033[H\033[2J")
                 sys.stdout.flush()
                 
                 if action == "New Entry":
@@ -1817,15 +2035,28 @@ def run_interactive_tui(journal_path):
                 elif action == "Git Sync":
                     git_sync(journal_path)
                     input("\nPress Enter to return to Dashboard...")
-                elif action == "Import":
-                    run_tui_import(journal_path)
+                elif action == "Import/Export":
+                    sys.stdout.write("\033[H\033[2J")
+                    sys.stdout.flush()
+                    print("╔══════════════════════════════════════════════════════════════════════════════╗")
+                    print("║ 📤 IMPORT / EXPORT DATA MANAGER                                              ║")
+                    print("╠══════════════════════════════════════════════════════════════════════════════╣")
+                    print("║  [1] Import journals from folder or file                                     ║")
+                    print("║  [2] Export journals (Markdown, plain text, JSON, CSV)                       ║")
+                    print("╚══════════════════════════════════════════════════════════════════════════════╝")
+                    sub_ch = input("\n[import/export]> ").strip()
+                    if sub_ch == '1':
+                        run_tui_import(journal_path)
+                    elif sub_ch == '2':
+                        run_tui_export(journal_path)
                     input("\nPress Enter to return to Dashboard...")
-                elif action == "Export":
-                    run_tui_export(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
-                elif action == "Reset Data":
-                    reset_data(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Projects":
+                    show_projects_tui(journal_path)
+                elif action == "Manual/About":
+                    show_manual_sub_tui()
+                # Redraw cleanly on return
+                sys.stdout.write("\033[2J\033[H")
+                sys.stdout.flush()
         elif key == 'backspace':
             command_buffer = command_buffer[:-1]
         elif key == 'esc':
@@ -1899,12 +2130,29 @@ def main():
         export_journals(journal_path, output_file=output_path, fmt=fmt)
     elif cmd in ('reset', 'reset-data'):
         reset_data(journal_path)
+    elif cmd in ('project', 'projects'):
+        if len(sys.argv) > 2:
+            switch_project(journal_path, sys.argv[2])
+        else:
+            show_projects_tui(journal_path)
+    elif cmd in ('guide', 'manual'):
+        show_manual()
+    elif cmd == 'about':
+        show_about()
+    elif cmd == 'changelog':
+        show_changelog()
     elif cmd == 'config':
         config = read_config()
         if len(sys.argv) == 2:
             print(f"Current configuration:")
             for k, v in config.items():
-                print(f"  {k}: {v}")
+                if k != 'projects': # hide projects map to keep print clean
+                    print(f"  {k}: {v}")
+            # print configured projects list
+            print("  configured projects:")
+            for p_name, p_path in config.get('projects', {}).items():
+                p_marker = " *" if p_name == config.get('current_project') else ""
+                print(f"    {p_name}{p_marker}: {p_path}")
         elif len(sys.argv) >= 5 and sys.argv[2].lower() == 'set':
             key = sys.argv[3]
             val = " ".join(sys.argv[4:])
