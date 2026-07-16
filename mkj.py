@@ -43,6 +43,9 @@ try:
             if ch2 == b'P': return 'down'
             if ch2 == b'K': return 'left'
             if ch2 == b'M': return 'right'
+            if ch2 == b'G': return 'home'
+            if ch2 == b'O': return 'end'
+            if ch2 == b'S': return 'delete'
         if ch == b'\r': return 'enter'
         if ch == b'\x1b': return 'esc'
         if ch == b'\x08': return 'backspace'
@@ -72,6 +75,15 @@ except ImportError:
                         if ch3 == 'B': return 'down'
                         if ch3 == 'D': return 'left'
                         if ch3 == 'C': return 'right'
+                        if ch3 == 'H': return 'home'
+                        if ch3 == 'F': return 'end'
+                        if ch3 == '3':
+                            sys.stdin.read(1) # swallow ~
+                            return 'delete'
+                    elif ch2 == 'O':
+                        ch3 = sys.stdin.read(1)
+                        if ch3 == 'H': return 'home'
+                        if ch3 == 'F': return 'end'
                 return 'esc'
             elif ch in ('\r', '\n'):
                 return 'enter'
@@ -536,8 +548,7 @@ def create_journal_entry_cli(journal_path, filepath, date_label, template=""):
         screen.append(pad_str(footer_info, box_w + 2))
         
         # Position terminal cursor and redraw
-        sys.stdout.write("\033[H")
-        sys.stdout.write("\n".join(screen) + "\n")
+        sys.stdout.write("\033[2J\033[H" + "\n".join(screen) + "\n")
         
         # Move cursor to editor position
         # Start row of text area is row 5 (1-based terminal coordinate)
@@ -2110,8 +2121,7 @@ def run_interactive_tui(journal_path):
         screen.append(f"[mkj]> {command_buffer}█")
         
         # Redraw in-place instantly (completely eliminates flashing/flickering)
-        sys.stdout.write("\033[H")
-        sys.stdout.write("\n".join(screen))
+        sys.stdout.write("\033[2J\033[H" + "\n".join(screen) + "\n")
         sys.stdout.flush()
         
         key = get_key()
