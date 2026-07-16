@@ -6,6 +6,7 @@ import json
 import shutil
 import datetime
 import subprocess
+import base64
 from pathlib import Path
 
 # Version Info
@@ -118,7 +119,62 @@ def save_config(config):
     except Exception as e:
         print(f"Error saving config: {e}")
 
-# Helper to resolve journal directory
+# Cryptographic XOR Helpers & Encryption Layer
+DECRYPT_KEY = None
+
+def xor_cipher(data_str, key):
+    if not key:
+        return data_str
+    key_bytes = key.encode('utf-8')
+    data_bytes = data_str.encode('utf-8') if isinstance(data_str, str) else data_str
+    cipher_bytes = bytearray(b ^ key_bytes[i % len(key_bytes)] for i, b in enumerate(data_bytes))
+    return cipher_bytes
+
+def encrypt_string(s, key):
+    if not key:
+        return s
+    cipher = xor_cipher(s, key)
+    return "MKJ_ENC_V1:" + base64.b64encode(cipher).decode('utf-8')
+
+def decrypt_string(s, key):
+    if not s.startswith("MKJ_ENC_V1:"):
+        return s
+    if not key:
+        return "=== ENCRYPTED ENTRY (Password Required) ==="
+    try:
+        encoded = s[11:]
+        cipher = base64.b64decode(encoded.encode('utf-8'))
+        decrypted_bytes = xor_cipher(cipher, key)
+        return decrypted_bytes.decode('utf-8')
+    except Exception:
+        return "=== ERROR DECRYPTING (Invalid password) ==="
+
+def read_journal_file(filepath, key=None):
+    if not filepath.exists():
+        return ""
+    try:
+        content = filepath.read_text(encoding='utf-8')
+        if content.startswith("MKJ_ENC_V1:"):
+            if not key:
+                key = DECRYPT_KEY
+            return decrypt_string(content, key)
+        return content
+    except Exception as e:
+        return f"Error reading file: {e}"
+
+def write_journal_file(filepath, content, key=None):
+    try:
+        if not key:
+            key = DECRYPT_KEY
+        if key:
+            final_content = encrypt_string(content, key)
+        else:
+            final_content = content
+        filepath.write_text(final_content, encoding='utf-8')
+        return True
+    except Exception as e:
+        print(f"Error writing file: {e}")
+        return False
 def get_journal_path():
     config = read_config()
     path = Path(config['journal_dir']).expanduser().resolve()
@@ -239,7 +295,7 @@ def calculate_streak(journal_path):
         try:
             d = datetime.datetime.strptime(f.stem, "%Y-%m-%d").date()
             # Verify file has content
-            if len(f.read_text(encoding='utf-8').strip()) > 5:
+            if len(read_journal_file(f).strip()) > 5:
                 dates.append(d)
         except ValueError:
             continue
@@ -285,7 +341,7 @@ def get_recent_entries(journal_path, count=5):
             date_str = f.stem
             date_obj = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
             weekday = date_obj.strftime("%a")
-            content = f.read_text(encoding='utf-8')
+            content = read_journal_file(f)
             words = len(content.split())
             
             # Find tags in the file
@@ -327,7 +383,7 @@ def get_heatmap_grid(journal_path):
             filepath = journal_path / filename
             if filepath.exists():
                 try:
-                    content = filepath.read_text(encoding='utf-8')
+                    content = read_journal_file(filepath)
                     words = len(content.split())
                     grid[row][col] = ('entry', words)
                 except Exception:
@@ -366,15 +422,31 @@ def pad_str(s, width, fill_char=' '):
     return s + fill_char * (width - v_len)
 
 # Built-in CLI Editor for writing notes inline in the terminal
-def create_journal_entry_cli(filepath, date_label):
-    # Enable terminal cursor
-    sys.stdout.write("\033[?25h")
+def get_all_tags(journal_path, key=None):
+    tags = set()
+    for f in journal_path.glob("????-??-??.md"):
+        try:
+            content = read_journal_file(f, key)
+            for line in content.splitlines():
+                if line.lower().startswith('tags:'):
+                    for t in line[5:].split():
+                        t_strip = t.strip()
+                        if t_strip.startswith('#'):
+                            tags.add(t_strip)
+        except Exception:
+            pass
+    return sorted(list(tags))
+
+# Built-in CLI Editor for writing notes inline in the terminal
+def create_journal_entry_cli(journal_path, filepath, date_label, template=""):
+    # Clear screen and enable terminal cursor
+    sys.stdout.write("\033[2J\033[H\033[?25h")
     sys.stdout.flush()
     
     # Load content
     if filepath.exists():
         try:
-            content = filepath.read_text(encoding='utf-8')
+            content = read_journal_file(filepath)
             lines = content.splitlines()
         except Exception:
             lines = []
@@ -382,22 +454,19 @@ def create_journal_entry_cli(filepath, date_label):
         lines = []
         
     if not lines:
-        now_time = datetime.datetime.now().strftime('%I:%M %p')
-        lines = [
-            f"# {date_label}",
-            f"Created: {now_time}",
-            "",
-            "## Standup & Notes",
-            "- "
-        ]
-        cursor_row = 4
-        cursor_col = 2
+        lines = template.splitlines()
+        cursor_row = len(lines) - 1
+        cursor_col = len(lines[cursor_row])
+        for idx, l in enumerate(lines):
+            if l.endswith("- ") or l.endswith("-"):
+                cursor_row = idx
+                cursor_col = len(l)
+                break
     else:
         cursor_row = 0
         cursor_col = 0
-        # Position at the end of the standup section if possible
         for idx, l in enumerate(lines):
-            if "standup & notes" in l.lower():
+            if "standup & notes" in l.lower() or "retrospective" in l.lower() or "reflection" in l.lower():
                 if idx + 1 < len(lines):
                     cursor_row = idx + 1
                     cursor_col = len(lines[cursor_row])
@@ -414,6 +483,8 @@ def create_journal_entry_cli(filepath, date_label):
     box_h = 16
     box_w = 78
     
+    all_tags = get_all_tags(journal_path)
+
     while True:
         # Check boundary scroll
         if cursor_row < scroll_row:
@@ -426,6 +497,18 @@ def create_journal_entry_cli(filepath, date_label):
         elif cursor_col >= scroll_col + (box_w - 4):
             scroll_col = cursor_col - (box_w - 4) + 1
             
+        # Check matching tags for display
+        tag_match = re.search(r'#\w*$', lines[cursor_row][:cursor_col])
+        autocomplete_hint = ""
+        matching_tags = []
+        if tag_match:
+            prefix_val = tag_match.group(0)
+            matching_tags = [t for t in all_tags if t.lower().startswith(prefix_val.lower())]
+            if matching_tags:
+                autocomplete_hint = f" | Tab to complete: {matching_tags[0]}"
+                if len(matching_tags) > 1:
+                    autocomplete_hint += f" (or: {', '.join(matching_tags[1:4])})"
+
         screen = []
         # Header
         screen.append("╔" + "═" * box_w + "╗")
@@ -449,10 +532,11 @@ def create_journal_entry_cli(filepath, date_label):
                 
         # Footer
         screen.append("╚" + "═" * box_w + "╝")
-        screen.append(f"  Row {cursor_row+1}/{len(lines)}  Col {cursor_col+1}  |  Press Esc to Finish/Save")
+        footer_info = f"  Row {cursor_row+1}/{len(lines)}  Col {cursor_col+1}{autocomplete_hint}  |  Press Esc to Finish/Save"
+        screen.append(pad_str(footer_info, box_w + 2))
         
         # Position terminal cursor and redraw
-        os.system('cls' if os.name == 'nt' else 'clear')
+        sys.stdout.write("\033[H")
         sys.stdout.write("\n".join(screen) + "\n")
         
         # Move cursor to editor position
@@ -527,8 +611,17 @@ def create_journal_entry_cli(filepath, date_label):
                 lines[cursor_row] += lines[cursor_row + 1]
                 lines.pop(cursor_row + 1)
         elif key == 'tab':
-            lines[cursor_row] = lines[cursor_row][:cursor_col] + "    " + lines[cursor_row][cursor_col:]
-            cursor_col += 4
+            # Auto-complete tag check
+            if tag_match and matching_tags:
+                prefix_val = tag_match.group(0)
+                completed_tag = matching_tags[0] + " "
+                left_part = lines[cursor_row][:cursor_col - len(prefix_val)]
+                right_part = lines[cursor_row][cursor_col:]
+                lines[cursor_row] = left_part + completed_tag + right_part
+                cursor_col = len(left_part) + len(completed_tag)
+            else:
+                lines[cursor_row] = lines[cursor_row][:cursor_col] + "    " + lines[cursor_row][cursor_col:]
+                cursor_col += 4
         elif key in ('esc', 'ctrl_s'):
             # Prompt menu
             sys.stdout.write("\033[?25l") # Hide cursor for prompt
@@ -545,7 +638,7 @@ def create_journal_entry_cli(filepath, date_label):
                     choice = c_key.lower()
                     
             if choice == 'y':
-                filepath.write_text("\n".join(lines) + "\n", encoding='utf-8')
+                write_journal_file(filepath, "\n".join(lines) + "\n")
                 sys.stdout.write("\033[?25l")
                 sys.stdout.flush()
                 return True
@@ -575,23 +668,51 @@ def create_journal_entry(journal_path, date_str=None):
         except ValueError:
             print(f"Error: Invalid date format '{date_str}'. Use YYYY-MM-DD.")
             return
-            
     filepath = journal_path / f"{date_str}.md"
     is_new = not filepath.exists()
+    
+    # Prompt for template type if it's new
+    template = ""
+    if is_new:
+        sys.stdout.write("\033[2J\033[H")
+        sys.stdout.flush()
+        print("╔══════════════════════════════════════════════════════════════════════════════╗")
+        print("║ 🎭 SELECT WRITING PROMPTS / TEMPLATE                                         ║")
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        print("║  [1] Standard Developer Standup (Created, Standup & Notes)                    ║")
+        print("║  [2] Agile Retrospective (What went well, what went wrong, blockers)         ║")
+        print("║  [3] Deep Work Focus (Deep work focus score, key learnings, target wins)     ║")
+        print("║  [4] Blank Note (Start completely fresh)                                     ║")
+        print("╚══════════════════════════════════════════════════════════════════════════════╝")
+        
+        template_choice = "1"
+        try:
+            ch = input("\nSelect template [1-4] (Default: 1): ").strip()
+            if ch in ('1', '2', '3', '4'):
+                template_choice = ch
+        except (KeyboardInterrupt, EOFError):
+            pass
+            
+        now_time = datetime.datetime.now().strftime('%I:%M %p')
+        if template_choice == '1':
+            template = f"# {date_label}\nCreated: {now_time}\n\n## Standup & Notes\n- \n\nTags:\n"
+        elif template_choice == '2':
+            template = f"# {date_label}\nCreated: {now_time}\n\n## Retrospective\n### What Went Well:\n- \n\n### What Didn't Go So Well:\n- \n\n### Blockers & Challenges:\n- \n\nTags:\n"
+        elif template_choice == '3':
+            template = f"# {date_label}\nCreated: {now_time}\n\n## Deep Work Reflection\n- Focus Score (1-10): \n- Highlight Win of the Day: \n- Key Technical Learnings:\n  - \n\nTags:\n"
+        else:
+            template = f"# {date_label}\n\n"
         
     import shlex
     editor = get_editor()
     
     saved = True
     if editor.lower() == 'cli':
-        # CLI editor handles template creation internally — don't pre-write
-        saved = create_journal_entry_cli(filepath, date_label)
+        saved = create_journal_entry_cli(journal_path, filepath, date_label, template)
     else:
         # External editor — pre-write the template for new entries
         if is_new:
-            now_time = datetime.datetime.now().strftime('%I:%M %p')
-            template = f"# {date_label}\nCreated: {now_time}\n\n## Standup & Notes\n- \n\nTags:\n"
-            filepath.write_text(template, encoding='utf-8')
+            write_journal_file(filepath, template)
         try:
             editor_parts = shlex.split(editor)
         except Exception:
@@ -611,7 +732,7 @@ def create_journal_entry(journal_path, date_str=None):
             cmd_str = " ".join([exe] + args + [f"\"{filepath}\""])
         else:
             cmd_str = f"notepad \"{filepath}\"" if os.name == 'nt' else f"nano \"{filepath}\""
-
+ 
         print(f"\nOpening {filepath.name} with command: {cmd_str}...")
         try:
             subprocess.run(cmd_str, shell=True)
@@ -620,7 +741,7 @@ def create_journal_entry(journal_path, date_str=None):
             return
             
     if saved and filepath.exists():
-        content = filepath.read_text(encoding='utf-8').strip()
+        content = read_journal_file(filepath).strip()
         has_content = False
         if content:
             lines = content.splitlines()
@@ -669,7 +790,7 @@ def add_tag(journal_path, tag):
             print("Aborted tag attachment since no entry was saved.")
             return
             
-    content = filepath.read_text(encoding='utf-8')
+    content = read_journal_file(filepath)
     lines = content.splitlines()
     tag_line_index = -1
     
@@ -689,26 +810,99 @@ def add_tag(journal_path, tag):
     else:
         new_content = content.rstrip() + f"\n\nTags: {tag}\n"
         
-    filepath.write_text(new_content, encoding='utf-8')
+    write_journal_file(filepath, new_content)
     git_commit(journal_path, filepath, f"Add tag {tag} to journal {today_str}")
     print(f"\033[1;32m✓ Tag {tag} successfully added and committed to Git!\033[0m")
 
 # Search Journals
 def search_journals(journal_path, query):
-    print(f"\n\033[1;36m=== Search Results for: '{query}' ===\033[0m\n")
+    # Parse query filters
+    import shlex
+    parts = []
+    try:
+        parts = shlex.split(query)
+    except Exception:
+        parts = query.split()
+
+    search_term = []
+    filter_tag = None
+    filter_words = None  # e.g., (operator, count)
+
+    i = 0
+    while i < len(parts):
+        p = parts[i]
+        if p == '--tag' and i + 1 < len(parts):
+            filter_tag = parts[i+1].strip()
+            if not filter_tag.startswith('#'):
+                filter_tag = f"#{filter_tag}"
+            i += 2
+        elif p == '--words' and i + 1 < len(parts):
+            word_expr = parts[i+1].strip()
+            m_w = re.match(r'([><=]+)?\s*(\d+)', word_expr)
+            if m_w:
+                op = m_w.group(1) or '>'
+                cnt = int(m_w.group(2))
+                filter_words = (op, cnt)
+            i += 2
+        else:
+            search_term.append(p)
+            i += 1
+
+    query_term = " ".join(search_term)
+
+    print(f"\n\033[1;36m=== Search Results for: '{query_term or '*'}' ===\033[0m")
+    if filter_tag:
+        print(f"\033[90mFilter: Tag must match '{filter_tag}'\033[0m")
+    if filter_words:
+        print(f"\033[90mFilter: Words count must be '{filter_words[0]} {filter_words[1]}'\033[0m")
+    print()
+
     files = sorted(journal_path.glob("????-??-??.md"))
     matches_count = 0
     
     try:
-        pattern = re.compile(query, re.IGNORECASE)
+        pattern = re.compile(query_term, re.IGNORECASE) if query_term else None
     except re.error:
-        pattern = re.compile(re.escape(query), re.IGNORECASE)
+        pattern = re.compile(re.escape(query_term), re.IGNORECASE) if query_term else None
         
     for filepath in files:
         try:
-            content = filepath.read_text(encoding='utf-8')
+            content = read_journal_file(filepath)
+            
+            # Apply tag filter
+            if filter_tag:
+                # Find tags in the file
+                tags = []
+                for line in content.splitlines():
+                    if line.lower().startswith('tags:'):
+                        tags = [t.strip().lower() for t in line[5:].split() if t.strip()]
+                        break
+                if filter_tag.lower() not in tags:
+                    continue
+                    
+            # Apply words count filter
+            if filter_words:
+                w_cnt = len(content.split())
+                op, limit = filter_words
+                matched = False
+                if op == '>': matched = w_cnt > limit
+                elif op == '<': matched = w_cnt < limit
+                elif op == '>=': matched = w_cnt >= limit
+                elif op == '<=': matched = w_cnt <= limit
+                else: matched = w_cnt == limit
+                if not matched:
+                    continue
+
             lines = content.splitlines()
             file_printed = False
+            
+            if not pattern:
+                # No search term, just print matching files (e.g. searching only by tags/words)
+                print(f"\033[1;35m--- {filepath.name} ({len(content.split())} words) ---\033[0m")
+                print("  Matches criteria.")
+                matches_count += 1
+                continue
+
             for idx, line in enumerate(lines):
                 if pattern.search(line):
                     if not file_printed:
@@ -723,7 +917,7 @@ def search_journals(journal_path, query):
             print(f"Error reading {filepath.name}: {e}")
             
     if matches_count == 0:
-        print("No matching lines found.")
+        print("No matching entries found.")
     else:
         print(f"\033[1;32m✓ Found {matches_count} matches total.\033[0m")
 
@@ -751,7 +945,7 @@ def list_journals(journal_path, page=1, page_size=15):
             date_str = f.stem
             date_obj = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
             day_name = date_obj.strftime("%A")
-            content = f.read_text(encoding='utf-8')
+            content = read_journal_file(f)
             words = len(content.split())
 
             tags = []
@@ -813,7 +1007,7 @@ def view_journal(journal_path, date_str=None):
         return
 
     try:
-        content = filepath.read_text(encoding='utf-8')
+        content = read_journal_file(filepath)
     except Exception as e:
         print(f"\033[1;31mError reading {filepath.name}: {e}\033[0m")
         return
@@ -1239,6 +1433,9 @@ def browse_journals_interactive(journal_path):
     page_size = 10
     selected_idx = 0
 
+    sys.stdout.write("\033[2J\033[H")
+    sys.stdout.flush()
+
     while True:
         total = len(files)
         total_pages = (total + page_size - 1) // page_size
@@ -1274,7 +1471,7 @@ def browse_journals_interactive(journal_path):
         else:
             preview_lines.append("(No files on page)")
 
-        os.system('cls' if os.name == 'nt' else 'clear')
+        sys.stdout.write("\033[H")
         print(f"\033[1;36m╔══════════════════════════════════════════════════════════════════════════════╗\033[0m")
         print(f"\033[1;36m║  📚 BROWSE JOURNAL ENTRIES (DUAL PANE)                  Page {page}/{total_pages} ({total} total)  ║\033[0m")
         print(f"\033[1;36m╠══════════════════════════════════╦═══════════════════════════════════════════╣\033[0m")
@@ -1592,7 +1789,7 @@ def show_stats(journal_path):
     
     for f in files:
         try:
-            content = f.read_text(encoding='utf-8')
+            content = read_journal_file(f)
             total_words += len(content.split())
             for line in content.splitlines():
                 if line.lower().startswith('tags:'):
@@ -1617,6 +1814,26 @@ def show_stats(journal_path):
             print(f"  {tag:<15} ({count} entries)")
     else:
         print("  No tags found. (Add tags using: mkj tag <name>)")
+    print()
+
+    # 3. Last 10 Days Word Volume Chart
+    print(f"\033[1;37mWriting Volume (Last 10 Entries):\033[0m")
+    chart_files = sorted(files, reverse=True)[:10]
+    if chart_files:
+        chart_data = []
+        max_words = 0
+        for cf in reversed(chart_files):
+            w = len(read_journal_file(cf).split())
+            chart_data.append((cf.stem, w))
+            max_words = max(max_words, w)
+            
+        max_bar_width = 30
+        for date_str, w in chart_data:
+            bar_len = int((w / max_words) * max_bar_width) if max_words > 0 else 0
+            bar = "█" * bar_len + "░" * (max_bar_width - bar_len)
+            print(f"  {date_str} | \033[36m{bar}\033[0m {w:>4} words")
+    else:
+        print("  No entries to chart.")
     print()
 
 # Command line Help
@@ -1672,6 +1889,44 @@ def run_interactive_tui(journal_path):
     # Clean clear screen on startup
     sys.stdout.write("\033[2J\033[H")
     sys.stdout.flush()
+
+    # Encryption unlock check
+    config = read_config()
+    global DECRYPT_KEY
+    if config.get("encrypted") and not DECRYPT_KEY:
+        print("╔══════════════════════════════════════════════════════════════════════════════╗")
+        print("║ 🔒 ENTER DECRYPTION KEY / PASSWORD                                           ║")
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        print("║  This notebook is encrypted. Please enter the decryption password to unlock. ║")
+        print("╚══════════════════════════════════════════════════════════════════════════════╝")
+        
+        tries = 3
+        while tries > 0:
+            import getpass
+            try:
+                p = getpass.getpass("\nPassword: ")
+            except Exception:
+                p = input("\nPassword: ")
+                
+            stored_hash = config.get("password_verification")
+            if stored_hash:
+                dec = decrypt_string(stored_hash, p)
+                if dec == "MKJ_VERIFY":
+                    DECRYPT_KEY = p
+                    break
+            else:
+                DECRYPT_KEY = p
+                break
+                
+            tries -= 1
+            print(f"\033[1;31mInvalid password. {tries} attempts remaining.\033[0m")
+            
+        if not DECRYPT_KEY:
+            print("\nFailed to unlock notebook. Exiting.")
+            sys.exit(1)
+            
+        sys.stdout.write("\033[2J\033[H")
+        sys.stdout.flush()
 
     while True:
         # Re-resolve journal path inside loop in case project changes
@@ -2067,6 +2322,101 @@ def run_interactive_tui(journal_path):
     sys.stdout.write("\033[H\033[J\nGoodbye!\n")
     sys.stdout.flush()
 
+def enable_journal_encryption(journal_path):
+    config = read_config()
+    if config.get("encrypted"):
+        print("Encryption is already enabled.")
+        return
+    import getpass
+    print("\n🔒 Enable Notebook Encryption")
+    if not sys.stdin.isatty():
+        # Piped input support (e.g. testing automation)
+        p1 = input("Choose password: ").strip()
+        p2 = input("Confirm password: ").strip()
+    else:
+        try:
+            p1 = getpass.getpass("Choose password: ")
+            p2 = getpass.getpass("Confirm password: ")
+        except Exception:
+            p1 = input("Choose password: ")
+            p2 = input("Confirm password: ")
+    if p1 != p2:
+        print("Passwords do not match. Aborting.")
+        return
+    if len(p1) < 4:
+        print("Password must be at least 4 characters. Aborting.")
+        return
+        
+    # Encrypt all files in journals/
+    print("Encrypting journal entries...")
+    files = list(journal_path.glob("????-??-??.md"))
+    for f in files:
+        try:
+            # Read plain content
+            content = f.read_text(encoding='utf-8')
+            if not content.startswith("MKJ_ENC_V1:"):
+                encrypted = encrypt_string(content, p1)
+                f.write_text(encrypted, encoding='utf-8')
+        except Exception as e:
+            print(f"Error encrypting file {f.name}: {e}")
+            
+    config["encrypted"] = True
+    config["password_verification"] = encrypt_string("MKJ_VERIFY", p1)
+    save_config(config)
+    global DECRYPT_KEY
+    DECRYPT_KEY = p1
+    print("✓ Encryption successfully enabled and entries secured!")
+
+def disable_journal_encryption(journal_path):
+    config = read_config()
+    if not config.get("encrypted"):
+        print("Encryption is not enabled.")
+        return
+    import getpass
+    print("\n🔓 Disable Notebook Encryption")
+    if not sys.stdin.isatty():
+        p = input("Enter current password: ").strip()
+    else:
+        try:
+            p = getpass.getpass("Enter current password: ")
+        except Exception:
+            p = input("Enter current password: ")
+        
+    stored_hash = config.get("password_verification")
+    if stored_hash:
+        dec = decrypt_string(stored_hash, p)
+        if dec != "MKJ_VERIFY":
+            print("Invalid password. Aborting.")
+            return
+    else:
+        # Verify by trying to decrypt one file
+        files = list(journal_path.glob("????-??-??.md"))
+        if files:
+            test_dec = read_journal_file(files[0], p)
+            if test_dec.startswith("=== ERROR DECRYPTING"):
+                print("Invalid password. Aborting.")
+                return
+                
+    # Decrypt all files
+    print("Decrypting journal entries...")
+    files = list(journal_path.glob("????-??-??.md"))
+    for f in files:
+        try:
+            content = f.read_text(encoding='utf-8')
+            if content.startswith("MKJ_ENC_V1:"):
+                decrypted = decrypt_string(content, p)
+                f.write_text(decrypted, encoding='utf-8')
+        except Exception as e:
+            print(f"Error decrypting file {f.name}: {e}")
+            
+    config["encrypted"] = False
+    if "password_verification" in config:
+        del config["password_verification"]
+    save_config(config)
+    global DECRYPT_KEY
+    DECRYPT_KEY = None
+    print("✓ Encryption disabled. Journal files stored as plain text.")
+
 # Command line parser
 def main():
     journal_path = get_journal_path()
@@ -2103,7 +2453,7 @@ def main():
         if len(sys.argv) < 3:
             print("Error: Please provide a search query. Usage: mkj search <query>")
             sys.exit(1)
-        query = sys.argv[2]
+        query = " ".join(sys.argv[2:])
         search_journals(journal_path, query)
     elif cmd == 'stats':
         show_stats(journal_path)
@@ -2158,9 +2508,19 @@ def main():
             val = " ".join(sys.argv[4:])
             if key == 'git_sync':
                 val = val.lower() in ('true', 'yes', '1')
-            config[key] = val
-            save_config(config)
-            print(f"Set config '{key}' to '{val}'.")
+                config[key] = val
+                save_config(config)
+                print(f"Set config '{key}' to '{val}'.")
+            elif key == 'encrypted':
+                encrypt_val = val.lower() in ('true', 'yes', '1')
+                if encrypt_val:
+                    enable_journal_encryption(journal_path)
+                else:
+                    disable_journal_encryption(journal_path)
+            else:
+                config[key] = val
+                save_config(config)
+                print(f"Set config '{key}' to '{val}'.")
         else:
             print("Usage: mkj config OR mkj config set <key> <value>")
     elif cmd in ('help', '--help', '-h'):
