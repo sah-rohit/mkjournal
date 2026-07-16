@@ -358,83 +358,200 @@ def pad_str(s, width, fill_char=' '):
 
 # Built-in CLI Editor for writing notes inline in the terminal
 def create_journal_entry_cli(filepath, date_label):
-    title_text = f"  📝 WRITING JOURNAL ENTRY FOR {date_label.upper()}"
-    box_w = 78
-    print("╔" + "═" * box_w + "╗")
-    print("║" + title_text + " " * (box_w - get_visible_len(title_text)) + "║")
-    print("╚" + "═" * box_w + "╝")
-    print("Instructions:")
-    print("  • Type your entry line by line.")
-    print("  • Type :wq on a new line (or press Enter on an empty line) to SAVE.")
-    print("  • Press Ctrl+C at any time to DISCARD.")
-    print("═" * 80)
+    # Enable terminal cursor
+    sys.stdout.write("\033[?25h")
+    sys.stdout.flush()
     
-    existing_content = ""
+    # Load content
     if filepath.exists():
-        existing_content = filepath.read_text(encoding='utf-8')
-        print("\033[90mExisting content:\033[0m")
-        print(existing_content.strip())
-        print("═" * 80)
-        
-    lines = []
-    try:
-        while True:
-            line = input("  > ")
-            if line.strip() == ":wq":
-                break
-            if line == "" and len(lines) > 0:
-                break
-            if line == "" and len(lines) == 0:
-                break
-            lines.append(line)
-    except (KeyboardInterrupt, EOFError):
-        print("\n\033[1;31mDiscarded changes.\033[0m")
-        return False
+        try:
+            content = filepath.read_text(encoding='utf-8')
+            lines = content.splitlines()
+        except Exception:
+            lines = []
+    else:
+        lines = []
         
     if not lines:
-        return True # Exit without modifying
-        
-    # Format each line as a bullet point if it doesn't already start with one
-    formatted_lines = []
-    for l in lines:
-        l_strip = l.strip()
-        if l_strip and not (l_strip.startswith('-') or l_strip.startswith('*') or l_strip.startswith('#') or re.match(r'^\d+\.', l_strip)):
-            formatted_lines.append(f"- {l}")
-        else:
-            formatted_lines.append(l)
-    new_text = "\n".join(formatted_lines)
-    
-    if existing_content:
-        if new_text in existing_content:
-            return True
-            
-        content_lines = existing_content.splitlines()
-        
-        # Remove empty template bullet points under Standup & Notes
-        for idx, cl in enumerate(content_lines):
-            if cl.strip() == "-":
-                if idx > 0 and "standup & notes" in content_lines[idx - 1].lower():
-                    content_lines.pop(idx)
-                    break
-                    
-        tags_idx = -1
-        for idx, cl in enumerate(content_lines):
-            if cl.lower().startswith("tags:"):
-                tags_idx = idx
-                break
-        if tags_idx != -1:
-            content_lines.insert(tags_idx, new_text)
-            if tags_idx > 0 and content_lines[tags_idx - 1].strip():
-                content_lines.insert(tags_idx, "")
-            final_content = "\n".join(content_lines) + "\n"
-        else:
-            final_content = existing_content.rstrip() + "\n\n" + new_text + "\n"
-    else:
         now_time = datetime.datetime.now().strftime('%I:%M %p')
-        final_content = f"# {date_label}\nCreated: {now_time}\n\n## Standup & Notes\n{new_text}\n\nTags:\n"
+        lines = [
+            f"# {date_label}",
+            f"Created: {now_time}",
+            "",
+            "## Standup & Notes",
+            "- "
+        ]
+        cursor_row = 4
+        cursor_col = 2
+    else:
+        cursor_row = 0
+        cursor_col = 0
+        # Position at the end of the standup section if possible
+        for idx, l in enumerate(lines):
+            if "standup & notes" in l.lower():
+                if idx + 1 < len(lines):
+                    cursor_row = idx + 1
+                    cursor_col = len(lines[cursor_row])
+                else:
+                    cursor_row = idx
+                    cursor_col = len(l)
+                break
+        else:
+            cursor_row = len(lines) - 1
+            cursor_col = len(lines[cursor_row])
+            
+    scroll_row = 0
+    scroll_col = 0
+    box_h = 16
+    box_w = 78
+    
+    while True:
+        # Check boundary scroll
+        if cursor_row < scroll_row:
+            scroll_row = cursor_row
+        elif cursor_row >= scroll_row + box_h:
+            scroll_row = cursor_row - box_h + 1
+            
+        if cursor_col < scroll_col:
+            scroll_col = cursor_col
+        elif cursor_col >= scroll_col + (box_w - 4):
+            scroll_col = cursor_col - (box_w - 4) + 1
+            
+        screen = []
+        # Header
+        screen.append("╔" + "═" * box_w + "╗")
+        title_text = f"  📝 WRITING JOURNAL ENTRY: {date_label.upper()}"
+        screen.append("║" + title_text + " " * (box_w - get_visible_len(title_text)) + "║")
+        help_text = "  [Esc] Save/Exit  ·  [Ctrl+S] Save  ·  [Arrows] Move  ·  [Home/End] Start/End"
+        screen.append("║" + help_text + " " * (box_w - get_visible_len(help_text)) + "║")
+        screen.append("╠" + "═" * box_w + "╣")
         
-    filepath.write_text(final_content, encoding='utf-8')
-    return True
+        # Body lines
+        for i in range(box_h):
+            idx = scroll_row + i
+            if idx < len(lines):
+                line_text = lines[idx]
+                # Scroll substring
+                sub_text = line_text[scroll_col : scroll_col + (box_w - 4)]
+                padded = sub_text + " " * ((box_w - 4) - len(sub_text))
+                screen.append(f"║  {padded}  ║")
+            else:
+                screen.append("║" + " " * box_w + "║")
+                
+        # Footer
+        screen.append("╚" + "═" * box_w + "╝")
+        screen.append(f"  Row {cursor_row+1}/{len(lines)}  Col {cursor_col+1}  |  Press Esc to Finish/Save")
+        
+        # Position terminal cursor and redraw
+        os.system('cls' if os.name == 'nt' else 'clear')
+        sys.stdout.write("\n".join(screen) + "\n")
+        
+        # Move cursor to editor position
+        # Start row of text area is row 5 (1-based terminal coordinate)
+        screen_row = 5 + (cursor_row - scroll_row)
+        screen_col = 4 + (cursor_col - scroll_col)
+        sys.stdout.write(f"\033[{screen_row};{screen_col}H")
+        sys.stdout.flush()
+        
+        key = get_key()
+        if not key:
+            continue
+            
+        if key == 'up':
+            if cursor_row > 0:
+                cursor_row -= 1
+                cursor_col = min(cursor_col, len(lines[cursor_row]))
+        elif key == 'down':
+            if cursor_row < len(lines) - 1:
+                cursor_row += 1
+                cursor_col = min(cursor_col, len(lines[cursor_row]))
+        elif key == 'left':
+            if cursor_col > 0:
+                cursor_col -= 1
+            elif cursor_row > 0:
+                cursor_row -= 1
+                cursor_col = len(lines[cursor_row])
+        elif key == 'right':
+            if cursor_col < len(lines[cursor_row]):
+                cursor_col += 1
+            elif cursor_row < len(lines) - 1:
+                cursor_row += 1
+                cursor_col = 0
+        elif key == 'home':
+            cursor_col = 0
+        elif key == 'end':
+            cursor_col = len(lines[cursor_row])
+        elif key == 'enter':
+            prev_line = lines[cursor_row]
+            left = prev_line[:cursor_col]
+            right = prev_line[cursor_col:]
+            
+            # Smart bullet check
+            prefix = ""
+            if left.strip().startswith("- "):
+                prefix = "- "
+            elif left.strip().startswith("* "):
+                prefix = "* "
+                
+            lines[cursor_row] = left
+            lines.insert(cursor_row + 1, prefix + right)
+            cursor_row += 1
+            cursor_col = len(prefix)
+        elif key == 'backspace':
+            if cursor_col > 0:
+                l_text = lines[cursor_row]
+                lines[cursor_row] = l_text[:cursor_col - 1] + l_text[cursor_col:]
+                cursor_col -= 1
+            elif cursor_row > 0:
+                # Merge with previous line
+                prev_len = len(lines[cursor_row - 1])
+                lines[cursor_row - 1] += lines[cursor_row]
+                lines.pop(cursor_row)
+                cursor_row -= 1
+                cursor_col = prev_len
+        elif key == 'delete':
+            if cursor_col < len(lines[cursor_row]):
+                l_text = lines[cursor_row]
+                lines[cursor_row] = l_text[:cursor_col] + l_text[cursor_col + 1:]
+            elif cursor_row < len(lines) - 1:
+                # Merge next line
+                lines[cursor_row] += lines[cursor_row + 1]
+                lines.pop(cursor_row + 1)
+        elif key == 'tab':
+            lines[cursor_row] = lines[cursor_row][:cursor_col] + "    " + lines[cursor_row][cursor_col:]
+            cursor_col += 4
+        elif key in ('esc', 'ctrl_s'):
+            # Prompt menu
+            sys.stdout.write("\033[?25l") # Hide cursor for prompt
+            sys.stdout.flush()
+            
+            # Draw exit popup at bottom
+            print(f"\n\033[1;36m║  Save changes? (y/n/c) [y: Save, n: Discard, c: Continue]: \033[0m", end="")
+            sys.stdout.flush()
+            
+            choice = ""
+            while choice not in ('y', 'n', 'c'):
+                c_key = get_key()
+                if c_key:
+                    choice = c_key.lower()
+                    
+            if choice == 'y':
+                filepath.write_text("\n".join(lines) + "\n", encoding='utf-8')
+                sys.stdout.write("\033[?25l")
+                sys.stdout.flush()
+                return True
+            elif choice == 'n':
+                sys.stdout.write("\033[?25l")
+                sys.stdout.flush()
+                return False
+            else:
+                # Continue editing
+                sys.stdout.write("\033[?25h")
+                sys.stdout.flush()
+                continue
+        elif len(key) == 1:
+            lines[cursor_row] = lines[cursor_row][:cursor_col] + key + lines[cursor_row][cursor_col:]
+            cursor_col += 1
 
 # Create Journal Entry
 def create_journal_entry(journal_path, date_str=None):
@@ -785,23 +902,173 @@ def delete_journal(journal_path, date_str=None):
             print(f"    \033[90m{pl}\033[0m")
     print()
 
+# htop-style Resource Bar Helper
+def get_resource_bar(val, max_val, width=16):
+    percent = (val / max_val) * 100 if max_val > 0 else 0
+    percent = min(100.0, max(0.0, percent))
+    filled_len = int(round(width * percent / 100))
+    bar = "█" * filled_len + "░" * (width - filled_len)
+    return f"[\033[32m{bar[:filled_len]}\033[0m\033[90m{bar[filled_len:]}\033[0m {percent:4.1f}%]"
+
+# Directory Explorer Tree Helper
+def get_sidebar_tree(journal_path, max_rows=13):
+    files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+    tree_lines = []
+    tree_lines.append("📂 journals")
+    
+    if not files:
+        tree_lines.append(" └── \033[90m(No entries yet)\033[0m")
+        return tree_lines
+        
+    by_month = {}
+    for f in files:
+        ym = f.stem[:7] # YYYY-MM
+        by_month.setdefault(ym, []).append(f)
+        
+    sorted_months = sorted(by_month.keys(), reverse=True)
+    
+    for m_idx, ym in enumerate(sorted_months):
+        if len(tree_lines) >= max_rows:
+            break
+        try:
+            m_date = datetime.datetime.strptime(ym, "%Y-%m")
+            m_lbl = m_date.strftime("%b %Y")
+        except ValueError:
+            m_lbl = ym
+            
+        is_last_month = (m_idx == len(sorted_months) - 1)
+        m_prefix = "└── " if is_last_month else "├── "
+        tree_lines.append(f" {m_prefix}📂 {m_lbl}")
+        
+        m_files = by_month[ym]
+        for f_idx, f in enumerate(m_files):
+            if len(tree_lines) >= max_rows:
+                break
+            is_last_file = (f_idx == len(m_files) - 1)
+            f_prefix = " " if is_last_month else "│"
+            f_branch = "└── " if is_last_file else "├── "
+            
+            day = f.stem[8:]
+            try:
+                date_obj = datetime.datetime.strptime(f.stem, "%Y-%m-%d").date()
+                day_w = date_obj.strftime("%a")
+            except ValueError:
+                day_w = ""
+                
+            try:
+                words = len(f.read_text(encoding='utf-8').split())
+            except Exception:
+                words = 0
+                
+            tree_lines.append(f" {f_prefix}   {f_branch}📄 {day} ({day_w}) \033[2m[{words}w]\033[0m")
+            
+    if len(tree_lines) > max_rows:
+        tree_lines = tree_lines[:max_rows]
+        tree_lines[-1] = tree_lines[-1][:4] + "... (more)"
+    return tree_lines
+
+# Import Journals Logic
+def import_journals(journal_path, src_path_str):
+    src_path = Path(src_path_str).expanduser().resolve()
+    if not src_path.exists():
+        print(f"\n\033[1;31mError: Source path '{src_path_str}' does not exist.\033[0m\n")
+        return
+        
+    imported_count = 0
+    
+    def import_single_file(filepath):
+        date_str = None
+        match = re.match(r'^(\d{4}-\d{2}-\d{2})', filepath.stem)
+        if match:
+            date_str = match.group(1)
+        else:
+            try:
+                first_line = filepath.read_text(encoding='utf-8').splitlines()[0]
+                match_header = re.search(r'(\d{4}-\d{2}-\d{2})', first_line)
+                if match_header:
+                    date_str = match_header.group(1)
+            except Exception:
+                pass
+                
+        if not date_str:
+            date_str = datetime.date.today().strftime('%Y-%m-%d')
+            print(f"No date parsed from {filepath.name}. Using today's date: {date_str}")
+            
+        dest = journal_path / f"{date_str}.md"
+        try:
+            content = filepath.read_text(encoding='utf-8')
+            dest.write_text(content, encoding='utf-8')
+            git_commit(journal_path, dest, f"Import journal entry for {date_str}")
+            return True
+        except Exception as e:
+            print(f"Failed to import {filepath.name}: {e}")
+            return False
+
+    if src_path.is_file():
+        if import_single_file(src_path):
+            imported_count += 1
+    elif src_path.is_dir():
+        md_files = list(src_path.glob("*.md"))
+        for f in md_files:
+            if import_single_file(f):
+                imported_count += 1
+                
+    if imported_count > 0:
+        print(f"\n\033[1;32m✓ Successfully imported {imported_count} journal entry/entries to {journal_path}!\033[0m\n")
+    else:
+        print("\n\033[1;33mNo entries were imported.\033[0m\n")
+
+# Import wrapper for TUI
+def run_tui_import(journal_path):
+    print("\n\033[1;36m=== Import Journals ===\033[0m\n")
     try:
-        confirm = input("\033[1;33mAre you sure you want to delete this entry? (yes/no): \033[0m").strip().lower()
+        path_str = input("Source folder or file path to import: ").strip()
+        if path_str:
+            import_journals(journal_path, path_str)
+        else:
+            print("No path specified. Import cancelled.")
+    except (KeyboardInterrupt, EOFError):
+        print("\nImport cancelled.")
+
+# Reset Data Logic
+def reset_data(journal_path):
+    print("\n\033[1;31m⚠ RESET DATA WARNING ⚠\033[0m")
+    print("This will permanently delete all journal entries and configuration files.")
+    print("This action cannot be undone.")
+    print()
+    try:
+        confirm = input("\033[1;33mType 'RESET' to confirm deletion: \033[0m").strip()
     except (KeyboardInterrupt, EOFError):
         print("\n  Cancelled.")
         return
-
-    if confirm in ('yes', 'y'):
-        try:
-            filepath.unlink()
-            git_commit(journal_path, filepath, f"Delete journal entry for {date_str}")
-            print(f"\n\033[1;32m✓ Entry {date_str} deleted and change committed.\033[0m\n")
-        except Exception as e:
-            print(f"\n\033[1;31mError deleting file: {e}\033[0m\n")
+        
+    if confirm == 'RESET':
+        files = list(journal_path.glob("????-??-??.md"))
+        for f in files:
+            try:
+                f.unlink()
+            except Exception:
+                pass
+                
+        git_dir = journal_path / ".git"
+        if git_dir.exists():
+            try:
+                shutil.rmtree(git_dir)
+            except Exception:
+                pass
+                
+        config_path = get_config_path()
+        if config_path.exists():
+            try:
+                config_path.unlink()
+            except Exception:
+                pass
+                
+        print("\033[1;32m✓ All journal entries and configuration have been reset to clean slate.\033[0m")
     else:
-        print("\n  Deletion cancelled.\n")
+        print("\n  Incorrect confirmation phrase. Reset aborted.")
 
-# Export Journals
+# Export Journals Logic
 def export_journals(journal_path, output_file=None, fmt="md"):
     files = sorted(journal_path.glob("????-??-??.md"))
     if not files:
@@ -812,15 +1079,19 @@ def export_journals(journal_path, output_file=None, fmt="md"):
         timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
         if fmt == "txt":
             output_file = journal_path / f"mkjournal_export_{timestamp}.txt"
+        elif fmt == "json":
+            output_file = journal_path / f"mkjournal_export_{timestamp}.json"
+        elif fmt == "csv":
+            output_file = journal_path / f"mkjournal_export_{timestamp}.csv"
         else:
             output_file = journal_path / f"mkjournal_export_{timestamp}.md"
     else:
         output_file = Path(output_file).expanduser().resolve()
 
     total_words = 0
-    lines_out = []
-
+    
     if fmt == "md":
+        lines_out = []
         lines_out.append(f"# mkjournal — Complete Export")
         lines_out.append(f"")
         lines_out.append(f"Exported on {datetime.datetime.now().strftime('%Y-%m-%d at %I:%M %p')}")
@@ -828,52 +1099,136 @@ def export_journals(journal_path, output_file=None, fmt="md"):
         lines_out.append("")
         lines_out.append("---")
         lines_out.append("")
-
-    for f in files:
-        try:
-            content = f.read_text(encoding='utf-8')
-            total_words += len(content.split())
-
-            if fmt == "md":
+        for f in files:
+            try:
+                content = f.read_text(encoding='utf-8')
+                total_words += len(content.split())
                 lines_out.append(content.strip())
                 lines_out.append("")
                 lines_out.append("---")
                 lines_out.append("")
-            else:
-                # Plain text format
+            except Exception:
+                continue
+        lines_out.append(f"*Total words across all entries: {total_words}*")
+        try:
+            output_file.write_text("\n".join(lines_out), encoding='utf-8')
+            print(f"\n\033[1;32m✓ Exported {len(files)} entries ({total_words} words) to:\033[0m")
+            print(f"  {output_file}\n")
+        except Exception as e:
+            print(f"\n\033[1;31mExport failed: {e}\033[0m\n")
+        
+    elif fmt == "txt":
+        lines_out = []
+        for f in files:
+            try:
+                content = f.read_text(encoding='utf-8')
+                total_words += len(content.split())
                 date_str = f.stem
                 lines_out.append(f"{'='*60}")
                 lines_out.append(f" {date_str}")
                 lines_out.append(f"{'='*60}")
-                # Strip markdown formatting for txt
                 for line in content.splitlines():
                     clean = line.lstrip('#').strip()
                     if clean:
                         lines_out.append(clean)
                 lines_out.append("")
-        except Exception:
-            continue
+            except Exception:
+                continue
+        try:
+            output_file.write_text("\n".join(lines_out), encoding='utf-8')
+            print(f"\n\033[1;32m✓ Exported {len(files)} entries ({total_words} words) to:\033[0m")
+            print(f"  {output_file}\n")
+        except Exception as e:
+            print(f"\n\033[1;31mExport failed: {e}\033[0m\n")
+        
+    elif fmt == "json":
+        data_out = {}
+        for f in files:
+            try:
+                content = f.read_text(encoding='utf-8')
+                words = len(content.split())
+                total_words += words
+                
+                tags = []
+                for line in content.splitlines():
+                    if line.lower().startswith('tags:'):
+                        tags = [t.strip() for t in line[5:].split() if t.strip()]
+                        break
+                data_out[f.stem] = {
+                    "content": content,
+                    "tags": tags,
+                    "word_count": words
+                }
+            except Exception:
+                continue
+        try:
+            output_file.write_text(json.dumps(data_out, indent=2), encoding='utf-8')
+            print(f"\n\033[1;32m✓ Exported {len(files)} entries ({total_words} words) to:\033[0m")
+            print(f"  {output_file}\n")
+        except Exception as e:
+            print(f"\n\033[1;31mExport failed: {e}\033[0m\n")
+        
+    elif fmt == "csv":
+        import csv
+        try:
+            with open(output_file, mode='w', newline='', encoding='utf-8') as csv_file:
+                writer = csv.writer(csv_file)
+                writer.writerow(['Date', 'WordCount', 'Tags', 'Content'])
+                for f in files:
+                    try:
+                        content = f.read_text(encoding='utf-8')
+                        words = len(content.split())
+                        total_words += words
+                        
+                        tags = []
+                        for line in content.splitlines():
+                            if line.lower().startswith('tags:'):
+                                tags = [t.strip() for t in line[5:].split() if t.strip()]
+                                break
+                        writer.writerow([f.stem, words, ",".join(tags), content])
+                    except Exception:
+                        continue
+            print(f"\n\033[1;32m✓ Exported {len(files)} entries ({total_words} words) to:\033[0m")
+            print(f"  {output_file}\n")
+        except Exception as e:
+            print(f"\n\033[1;31mExport failed: {e}\033[0m\n")
 
-    if fmt == "md":
-        lines_out.append(f"*Total words across all entries: {total_words}*")
-
+# Export wrapper for TUI
+def run_tui_export(journal_path):
+    print("\n\033[1;36m=== Export Journals ===\033[0m\n")
     try:
-        output_file.write_text("\n".join(lines_out), encoding='utf-8')
-        print(f"\n\033[1;32m✓ Exported {len(files)} entries ({total_words} words) to:\033[0m")
-        print(f"  {output_file}\n")
-    except Exception as e:
-        print(f"\n\033[1;31mExport failed: {e}\033[0m\n")
+        fmt = input("Export format (md, txt, json, csv) [md]: ").strip().lower()
+        if not fmt:
+            fmt = "md"
+        if fmt not in ('md', 'txt', 'json', 'csv'):
+            print("Invalid format. Defaulting to md.")
+            fmt = "md"
+            
+        path_str = input(f"Destination folder path [{read_config()['journal_dir']}]: ").strip()
+        if not path_str:
+            output_file = None
+        else:
+            output_folder = Path(path_str).expanduser().resolve()
+            output_folder.mkdir(parents=True, exist_ok=True)
+            timestamp = datetime.datetime.now().strftime('%Y%m%d_%H%M%S')
+            output_file = output_folder / f"mkjournal_export_{timestamp}.{fmt}"
+            
+        export_journals(journal_path, output_file, fmt)
+    except (KeyboardInterrupt, EOFError):
+        print("\nExport cancelled.")
 
-# Interactive Browse — paginated list with inline view
+# Interactive Browse — paginated dual-pane live preview viewer
 def browse_journals_interactive(journal_path):
     files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
     if not files:
         print("\n\033[1;33mNo journal entries found.\033[0m")
         print("Create your first entry with: mkj new\n")
+        input("Press Enter to continue...")
         return
 
     page = 1
     page_size = 10
+    selected_idx = 0
 
     while True:
         total = len(files)
@@ -881,98 +1236,113 @@ def browse_journals_interactive(journal_path):
         page = max(1, min(page, total_pages))
         start_idx = (page - 1) * page_size
         end_idx = min(start_idx + page_size, total)
+        page_files = files[start_idx:end_idx]
+        
+        if selected_idx >= len(page_files):
+            selected_idx = max(0, len(page_files) - 1)
+
+        preview_lines = []
+        if page_files:
+            selected_file = page_files[selected_idx]
+            try:
+                content = selected_file.read_text(encoding='utf-8')
+                raw_lines = content.splitlines()
+                for rl in raw_lines[:15]:
+                    if rl.startswith("# "):
+                        preview_lines.append(f"\033[1;36m{rl}\033[0m")
+                    elif rl.startswith("## "):
+                        preview_lines.append(f"\033[1;35m{rl}\033[0m")
+                    elif rl.lower().startswith("tags:"):
+                        preview_lines.append(f"\033[90mTags:\033[0m \033[1;33m{rl[5:]}\033[0m")
+                    elif rl.startswith("- "):
+                        preview_lines.append(f"  \033[32m•\033[0m {rl[2:]}")
+                    else:
+                        preview_lines.append(rl)
+                if len(raw_lines) > 15:
+                    preview_lines.append("\033[90m... [Enter for full entry]\033[0m")
+            except Exception as e:
+                preview_lines.append(f"\033[1;31mError loading preview: {e}\033[0m")
+        else:
+            preview_lines.append("(No files on page)")
 
         os.system('cls' if os.name == 'nt' else 'clear')
         print(f"\033[1;36m╔══════════════════════════════════════════════════════════════════════════════╗\033[0m")
-        print(f"\033[1;36m║  📚 BROWSE JOURNAL ENTRIES                          Page {page}/{total_pages} ({total} total)  ║\033[0m")
-        print(f"\033[1;36m╠══════════════════════════════════════════════════════════════════════════════╣\033[0m")
-        print(f"\033[1;36m║\033[0m  \033[1;37m{'#':<4} {'Date':<22} {'Words':>6}  {'Tags':<30}\033[0m        \033[1;36m║\033[0m")
-        print(f"\033[1;36m║\033[0m  {'─'*4} {'─'*22} {'─'*6}  {'─'*30}        \033[1;36m║\033[0m")
+        print(f"\033[1;36m║  📚 BROWSE JOURNAL ENTRIES (DUAL PANE)                  Page {page}/{total_pages} ({total} total)  ║\033[0m")
+        print(f"\033[1;36m╠══════════════════════════════════╦═══════════════════════════════════════════╣\033[0m")
+        print(f"\033[1;36m║\033[0m  \033[1;37m{'Date (Day)':<17} {'Words':>5}\033[0m      \033[1;36m║\033[0m  \033[1;37mPREVIEW PANEL\033[0m                            \033[1;36m║\033[0m")
+        print(f"\033[1;36m║\033[0m  {'─'*17} {'─'*5}      \033[1;36m║\033[0m  {'─'*41} \033[1;36m║\033[0m")
 
-        entries_on_page = []
-        for i, f in enumerate(files[start_idx:end_idx], start=1):
+        left_rows = []
+        for i, f in enumerate(page_files):
             try:
                 date_str = f.stem
                 date_obj = datetime.datetime.strptime(date_str, "%Y-%m-%d").date()
                 day_name = date_obj.strftime("%A")
                 content = f.read_text(encoding='utf-8')
                 words = len(content.split())
-
-                tags = []
-                for line in content.splitlines():
-                    if line.lower().startswith('tags:'):
-                        tags = [t.strip() for t in line[5:].split() if t.strip()]
-                        break
-                tag_str = " ".join(tags) if tags else "\033[90m—\033[0m"
-                if get_visible_len(tag_str) > 28:
-                    tag_str = ANSI_ESCAPE.sub('', tag_str)[:25] + "..."
-
-                today = datetime.date.today()
-                if date_obj == today:
-                    marker = "\033[1;32m●\033[0m"
-                elif date_obj == today - datetime.timedelta(days=1):
-                    marker = "\033[1;33m●\033[0m"
+                
+                label = f"{date_str} ({day_name[:3]})"
+                
+                if i == selected_idx:
+                    row_str = f"\033[7m➔ {label:<17} {words:>5}w\033[0m"
                 else:
-                    marker = "\033[90m○\033[0m"
-
-                line_text = f"  {marker} \033[1m{i:<3}\033[0m {date_str} ({day_name[:3]:<3})       {words:>5}w  {tag_str}"
-                entries_on_page.append((f, date_str))
-                # Pad to box width
-                vis = get_visible_len(line_text)
-                pad = max(0, 77 - vis)
-                print(f"\033[1;36m║\033[0m{line_text}{' '*pad}\033[1;36m║\033[0m")
+                    row_str = f"  {label:<17} {words:>5}w"
+                left_rows.append(row_str)
             except Exception:
-                entries_on_page.append((f, f.stem))
-                continue
+                left_rows.append(f"  {f.name:<23}")
 
-        # Fill remaining rows to keep box clean
-        for _ in range(page_size - len(entries_on_page)):
-            print(f"\033[1;36m║\033[0m{' '*78}\033[1;36m║\033[0m")
+        for r in range(page_size):
+            left_part = left_rows[r] if r < len(left_rows) else ""
+            right_part = preview_lines[r] if r < len(preview_lines) else ""
+            
+            lp_padded = pad_str(left_part, 30)
+            rp_padded = pad_str(right_part, 41)
+            print(f"\033[1;36m║\033[0m {lp_padded} \033[1;36m║\033[0m {rp_padded} \033[1;36m║\033[0m")
 
-        print(f"\033[1;36m╠══════════════════════════════════════════════════════════════════════════════╣\033[0m")
-        print(f"\033[1;36m║\033[0m  \033[90mType a number (1-{len(entries_on_page)}) to READ an entry.                                 \033[0m\033[1;36m║\033[0m")
-        nav_hints = []
-        if page > 1:
-            nav_hints.append("'p' = prev page")
-        if page < total_pages:
-            nav_hints.append("'n' = next page")
-        nav_hints.append("'q' = back")
-        nav_str = "  " + "  |  ".join(nav_hints)
-        vis = get_visible_len(nav_str)
-        pad = max(0, 78 - vis)
-        print(f"\033[1;36m║\033[0m{nav_str}{' '*pad}\033[1;36m║\033[0m")
+        print(f"\033[1;36m╠══════════════════════════════════╩═══════════════════════════════════════════╣\033[0m")
+        footer_shortcuts = "  [↑/↓] Select  ·  [Enter] Full  ·  [E] Edit  ·  [D] Delete  ·  [P/N] Page  ·  [Q] Back"
+        footer_padded = pad_str(footer_shortcuts, 76)
+        print(f"\033[1;36m║\033[0m {footer_padded} \033[1;36m║\033[0m")
         print(f"\033[1;36m╚══════════════════════════════════════════════════════════════════════════════╝\033[0m")
 
-        try:
-            choice = input("\n\033[1;36m[browse]>\033[0m ").strip().lower()
-        except (KeyboardInterrupt, EOFError):
-            break
+        key = get_key()
+        if not key:
+            continue
 
-        if choice in ('q', 'quit', 'back', 'exit', ''):
+        if key == 'up':
+            if selected_idx > 0:
+                selected_idx -= 1
+        elif key == 'down':
+            if selected_idx < len(page_files) - 1:
+                selected_idx += 1
+        elif key in ('n', 'right'):
+            if page < total_pages:
+                page += 1
+                selected_idx = 0
+        elif key in ('p', 'left'):
+            if page > 1:
+                page -= 1
+                selected_idx = 0
+        elif key in ('q', 'esc'):
             break
-        elif choice in ('n', 'next'):
-            page += 1
-        elif choice in ('p', 'prev', 'previous'):
-            page -= 1
-        elif choice.isdigit():
-            num = int(choice)
-            if 1 <= num <= len(entries_on_page):
-                _, ds = entries_on_page[num - 1]
+        elif key == 'enter':
+            if page_files:
+                selected_file = page_files[selected_idx]
                 os.system('cls' if os.name == 'nt' else 'clear')
-                view_journal(journal_path, ds)
-                try:
-                    sub = input("\033[90m[e]dit  [d]elete  [Enter] back to list: \033[0m").strip().lower()
-                except (KeyboardInterrupt, EOFError):
-                    sub = ''
-                if sub in ('e', 'edit'):
-                    edit_journal(journal_path, ds)
-                elif sub in ('d', 'delete'):
-                    delete_journal(journal_path, ds)
-                    files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
-            else:
-                pass
-        else:
-            pass
+                view_journal(journal_path, selected_file.stem)
+                input("Press Enter to return...")
+        elif key.lower() == 'e':
+            if page_files:
+                selected_file = page_files[selected_idx]
+                edit_journal(journal_path, selected_file.stem)
+                files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+        elif key.lower() == 'd':
+            if page_files:
+                selected_file = page_files[selected_idx]
+                delete_journal(journal_path, selected_file.stem)
+                files = sorted(journal_path.glob("????-??-??.md"), reverse=True)
+                if selected_idx >= len(files) - start_idx:
+                    selected_idx = max(0, len(files) - start_idx - 1)
 
 # Render Heatmap and Detailed Stats
 def show_stats(journal_path):
@@ -1068,8 +1438,9 @@ def print_help():
   mkj tag <tag>        Append a tag to today's entry (e.g. mkj tag projectX)
   mkj stats            Display writing heatmap and detailed statistics
   mkj sync             Git commit and push/pull updates
-  mkj export           Export all journals to a single Markdown file
-  mkj export txt       Export all journals as plain text
+  mkj import <path>    Import entry file or folder containing .md files
+  mkj export <format>  Export to md, txt, json, or csv
+  mkj reset-data       Wipe all journal entries and configurations
   mkj config           Show current configurations
   mkj config set <key> <value>  Set config option (e.g. editor "code --wait")
   mkj help             Display this help information
@@ -1078,7 +1449,10 @@ def print_help():
 # Interactive Dashboard TUI Loop
 def run_interactive_tui(journal_path):
     selected_idx = 0
-    menu_options = ["New Entry", "Browse Entries", "Search", "View Stats", "Add Tag", "Git Sync", "Export", "Exit"]
+    menu_options = [
+        "New Entry", "Browse Entries", "Search", "View Stats", "Add Tag",
+        "Git Sync", "Import", "Export", "Reset Data", "Exit"
+    ]
     command_buffer = ""
     status_msg = ""
     status_is_err = False
@@ -1093,52 +1467,117 @@ def run_interactive_tui(journal_path):
     ]
 
     while True:
+        # 1. Calculate htop resource metrics
         streak = calculate_streak(journal_path)
         total_entries = len(list(journal_path.glob("????-??-??.md")))
         git_status = get_git_status(journal_path)
         
+        # Total lifetime words
+        total_words = 0
+        for f in journal_path.glob("????-??-??.md"):
+            try:
+                total_words += len(f.read_text(encoding='utf-8').split())
+            except Exception:
+                pass
+
+        # Words written today
         today_str = datetime.date.today().strftime('%Y-%m-%d')
         today_file = journal_path / f"{today_str}.md"
+        words_today = 0
         today_status = "\033[91mNot Created\033[0m"
         if today_file.exists():
-            w_count = len(today_file.read_text(encoding='utf-8').split())
-            today_status = f"\033[92mCreated ({w_count} words)\033[0m"
-            
-        recent_entries = get_recent_entries(journal_path, count=5)
-        
+            try:
+                words_today = len(today_file.read_text(encoding='utf-8').split())
+                today_status = f"\033[92mCreated ({words_today}w)\033[0m"
+            except Exception:
+                pass
+
+        # Entries this month
+        entries_month = 0
+        thirty_days_ago = datetime.date.today() - datetime.timedelta(days=30)
+        for f in journal_path.glob("????-??-??.md"):
+            try:
+                f_date = datetime.datetime.strptime(f.stem, "%Y-%m-%d").date()
+                if f_date >= thirty_days_ago:
+                    entries_month += 1
+            except ValueError:
+                pass
+
+        # Get system uptime
+        uptime_str = "Unknown"
+        if os.name == 'nt':
+            try:
+                import ctypes
+                lib = ctypes.windll.kernel32
+                t = lib.GetTickCount64()
+                secs = t // 1000
+                days = secs // 86400
+                hours = (secs % 86400) // 3600
+                mins = (secs % 3600) // 60
+                uptime_str = f"{days}d, {hours}h, {mins}m"
+            except Exception:
+                pass
+        else:
+            try:
+                up_text = Path("/proc/uptime").read_text().split()[0]
+                secs = int(float(up_text))
+                days = secs // 86400
+                hours = (secs % 86400) // 3600
+                mins = (secs % 3600) // 60
+                uptime_str = f"{days}d, {hours}h, {mins}m"
+            except Exception:
+                pass
+
+        shell_name = os.path.basename(os.environ.get('SHELL', os.environ.get('COMSPEC', 'unknown'))).lower()
+
+        # Build screen list
         screen = []
-        
         screen.append("\033[36m")
         for line in logo:
             screen.append(line)
         screen.append("\033[0m")
         screen.append(f"  \033[1;36mmkjournal v{VERSION}\033[0m | Offline Version-Controlled Markdown Diary\n")
         
-        # 1. Status Box
+        # 1. htop Metrics Panel
         screen.append("╔══════════════════════════════════════════════════════════════════════════════╗")
-        screen.append("║ STATUS & METRICS                                                             ║")
+        screen.append("║ METRICS & RESOURCE MONITOR                                                   ║")
         screen.append("╠══════════════════════════════════════════════════════════════════════════════╣")
         
-        dir_label = f"Dir:   {read_config()['journal_dir']}"
-        if len(dir_label) > 74:
-            dir_label = dir_label[:71] + "..."
-        screen.append(f"║ {pad_str(dir_label, 76)} ║")
+        bar_str = get_resource_bar(streak, 7, width=16)
+        line1_r = f"Uptime: {uptime_str}"
+        line1_l = f" STR {bar_str} {streak}/7d streak"
+        screen.append(f"║ {pad_str(line1_l, 45)} {pad_str(line1_r, 30)} ║")
         
-        git_lbl = f"Git:   {git_status}"
-        streak_lbl = f"Streak: {streak} days"
-        screen.append(f"║ {pad_str(git_lbl, 45)} {pad_str(streak_lbl, 30)} ║")
+        bar_w = get_resource_bar(words_today, 500, width=16)
+        line2_r = f"Git:    {git_status}"
+        line2_l = f" WRD {bar_w} {words_today}/500w today"
+        screen.append(f"║ {pad_str(line2_l, 45)} {pad_str(line2_r, 30)} ║")
         
-        today_lbl = f"Today: {today_status}"
-        total_lbl = f"Total:  {total_entries} entries"
-        screen.append(f"║ {pad_str(today_lbl, 45)} {pad_str(total_lbl, 30)} ║")
+        bar_e = get_resource_bar(entries_month, 20, width=16)
+        line3_r = f"Python: {sys.version.split()[0]}"
+        line3_l = f" ENT {bar_e} {entries_month}/20d entries"
+        screen.append(f"║ {pad_str(line3_l, 45)} {pad_str(line3_r, 30)} ║")
+        
+        bar_m = get_resource_bar(total_words, 10000, width=16)
+        line4_r = f"Shell:  {shell_name}"
+        line4_l = f" MIL {bar_m} {total_words}/10kw total"
+        screen.append(f"║ {pad_str(line4_l, 45)} {pad_str(line4_r, 30)} ║")
         screen.append("╚══════════════════════════════════════════════════════════════════════════════╝")
+
+        # 2. Side-by-side: Sidebar tree and Heatmap Grid
+        screen.append("╔═══════════════════════════╦══════════════════════════════════════════════════╗")
+        screen.append(f"║ {pad_str('  DIRECTORY EXPLORER', 25)} ║ {pad_str('  JOURNAL HEALTH & RECENTS', 48)} ║")
+        screen.append("╠═══════════════════════════╬══════════════════════════════════════════════════╣")
+
+        # Left: tree explorer rows
+        sidebar_lines = get_sidebar_tree(journal_path, max_rows=13)
+        while len(sidebar_lines) < 13:
+            sidebar_lines.append("")
+
+        # Right: month label, heatmap grid, divider, and recent list
+        right_lines = []
         
-        # 2. Side-by-side: Heatmap and Recents
-        screen.append("╔══════════════════════════════════╦═══════════════════════════════════════════╗")
-        screen.append("║ WRITING ACTIVITY (LAST 90 DAYS)  ║ RECENT JOURNAL ENTRIES                    ║")
-        screen.append("╠══════════════════════════════════╬═══════════════════════════════════════════╣")
-        
-        heatmap_lines = []
+        # Month Label Row
         grid, start_date = get_heatmap_grid(journal_path)
         col_months = []
         last_month = ""
@@ -1160,38 +1599,42 @@ def run_interactive_tui(journal_path):
             else:
                 months_row += "  "
                 col += 1
-        heatmap_lines.append(months_row[:32])
+        right_lines.append(months_row[:48])
         
+        # Grid rows
         row_labels = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
         for row in range(7):
             label = row_labels[row] if row % 2 == 1 else "   "
-            line = f" {label} "
+            grid_line = f" {label} "
             for col in range(13):
                 status, words = grid[row][col]
-                line += get_block_char(status, words) + " "
-            heatmap_lines.append(line)
-        heatmap_lines.append(" Less \033[90m■\033[0m \033[38;2;14;68;32m■\033[0m \033[38;2;37;145;61m■\033[0m \033[38;2;83;213;107m■\033[0m \033[38;2;57;255;20m■\033[0m More")
-        
-        recent_lines = []
-        for idx in range(9):
-            if idx < len(recent_entries):
-                entry = recent_entries[idx]
-                tags = entry['tags']
-                if len(tags) > 15:
-                    tags = tags[:12] + "..."
-                tag_str = f"\033[95m{tags}\033[0m" if tags != "-" else "-"
-                line = f" {entry['date']}: {entry['words']:>3}w | {tag_str}"
-                recent_lines.append(line)
-            else:
-                recent_lines.append("")
-                
-        for i in range(9):
-            left_part = pad_str(heatmap_lines[i], 32)
-            right_part = pad_str(recent_lines[i], 41)
-            screen.append(f"║ {left_part} ║ {right_part} ║")
+                grid_line += get_block_char(status, words) + " "
+            right_lines.append(grid_line)
             
-        screen.append("╚══════════════════════════════════╩═══════════════════════════════════════════╝")
+        right_lines.append(" Less \033[90m■\033[0m \033[38;2;14;68;32m■\033[0m \033[38;2;37;145;61m■\033[0m \033[38;2;83;213;107m■\033[0m \033[38;2;57;255;20m■\033[0m More")
+        right_lines.append("─" * 48)
         
+        # Recents
+        recent_entries = get_recent_entries(journal_path, count=2)
+        right_lines.append("\033[1mRECENT ENTRIES:\033[0m")
+        for item in recent_entries:
+            tags = item['tags']
+            if len(tags) > 20:
+                tags = tags[:17] + "..."
+            tag_str = f"\033[95m{tags}\033[0m" if tags != "-" else "-"
+            right_lines.append(f" • {item['date']}: {item['words']:>3}w | {tag_str}")
+
+        while len(right_lines) < 13:
+            right_lines.append("")
+
+        # Merge columns into screen
+        for i in range(13):
+            left_p = pad_str(sidebar_lines[i], 25)
+            right_p = pad_str(right_lines[i], 48)
+            screen.append(f"║ {left_p} ║ {right_p} ║")
+
+        screen.append("╚═══════════════════════════╩══════════════════════════════════════════════════╝")
+
         # 3. Interactive Menu
         screen.append("╔══════════════════════════════════════════════════════════════════════════════╗")
         screen.append("║ COMMAND MENU                                                                 ║")
@@ -1205,12 +1648,12 @@ def run_interactive_tui(journal_path):
             else:
                 menu_items.append(f"  [{num}] {opt}")
                 
-        row1_str = "  ".join(menu_items[:4])
-        row2_str = "  ".join(menu_items[4:])
+        row1_str = "  ".join(menu_items[:5])
+        row2_str = "  ".join(menu_items[5:])
         screen.append(f"║ {pad_str(row1_str, 76)} ║")
         screen.append(f"║ {pad_str(row2_str, 76)} ║")
-        screen.append("║  Use arrow keys or [1-8] to select. Press Enter to execute.                  ║")
-        screen.append("║  Or type commands below (e.g., 'search bug', 'view 2026-07-10').             ║")
+        screen.append("║  Use arrow keys or [1-10] to select. Press Enter to execute.                 ║")
+        screen.append("║  Or type commands below (e.g., 'search bug', 'import C:\\MyNotes').          ║")
         screen.append("╚══════════════════════════════════════════════════════════════════════════════╝")
         
         if status_msg:
@@ -1233,14 +1676,14 @@ def run_interactive_tui(journal_path):
         status_is_err = False
         
         if key == 'up':
-            selected_idx = (selected_idx - 1) % len(menu_options)
+            selected_idx = (selected_idx - 5) % len(menu_options)
         elif key == 'down':
-            selected_idx = (selected_idx + 1) % len(menu_options)
+            selected_idx = (selected_idx + 5) % len(menu_options)
         elif key == 'left':
             selected_idx = (selected_idx - 1) % len(menu_options)
         elif key == 'right':
             selected_idx = (selected_idx + 1) % len(menu_options)
-        elif key in [str(i) for i in range(1, len(menu_options) + 1)]:
+        elif key in [str(i) for i in range(1, 10)] or key == '10':
             selected_idx = int(key) - 1
             action = menu_options[selected_idx]
             if action == "Exit":
@@ -1270,8 +1713,14 @@ def run_interactive_tui(journal_path):
                 elif action == "Git Sync":
                     git_sync(journal_path)
                     input("\nPress Enter to return to Dashboard...")
+                elif action == "Import":
+                    run_tui_import(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "Export":
-                    export_journals(journal_path)
+                    run_tui_export(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Reset Data":
+                    reset_data(journal_path)
                     input("\nPress Enter to return to Dashboard...")
         elif key == 'enter':
             if command_buffer.strip():
@@ -1311,19 +1760,31 @@ def run_interactive_tui(journal_path):
                 elif cmd == 'sync':
                     git_sync(journal_path)
                     input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'import':
+                    if arg:
+                        import_journals(journal_path, arg)
+                    else:
+                        print("Error: import command requires a source path. e.g. import C:\\MyNotes")
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'export':
+                    parts = arg.split() if arg else []
+                    fmt = parts[0] if len(parts) > 0 else "md"
+                    path = parts[1] if len(parts) > 1 else None
+                    export_journals(journal_path, path, fmt)
+                    input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'delete':
                     if arg:
                         delete_journal(journal_path, arg)
                     else:
                         print("Error: delete command requires a date. e.g. delete 2026-07-01")
                     input("\nPress Enter to return to Dashboard...")
-                elif cmd == 'export':
-                    export_journals(journal_path)
+                elif cmd in ('reset', 'reset-data'):
+                    reset_data(journal_path)
                     input("\nPress Enter to return to Dashboard...")
                 elif cmd == 'exit':
                     break
                 else:
-                    print(f"Unknown command: '{cmd}'. Try: new, browse, view, edit, search, stats, tag, sync, delete, export, exit")
+                    print(f"Unknown command: '{cmd}'. Try: new, browse, view, edit, search, stats, tag, sync, delete, export, reset, exit")
                     input("\nPress Enter to return to Dashboard...")
                     
                 command_buffer = ""
@@ -1356,8 +1817,14 @@ def run_interactive_tui(journal_path):
                 elif action == "Git Sync":
                     git_sync(journal_path)
                     input("\nPress Enter to return to Dashboard...")
+                elif action == "Import":
+                    run_tui_import(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
                 elif action == "Export":
-                    export_journals(journal_path)
+                    run_tui_export(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
+                elif action == "Reset Data":
+                    reset_data(journal_path)
                     input("\nPress Enter to return to Dashboard...")
         elif key == 'backspace':
             command_buffer = command_buffer[:-1]
@@ -1417,14 +1884,21 @@ def main():
         add_tag(journal_path, tag)
     elif cmd == 'sync':
         git_sync(journal_path)
+    elif cmd == 'import':
+        if len(sys.argv) < 3:
+            print("Error: Please provide source path to import. Usage: mkj import <path>")
+            sys.exit(1)
+        import_journals(journal_path, sys.argv[2])
     elif cmd == 'export':
         fmt = "md"
-        if len(sys.argv) > 2 and sys.argv[2].lower() in ('txt', 'text'):
-            fmt = "txt"
+        if len(sys.argv) > 2:
+            fmt = sys.argv[2].lower()
         output_path = None
         if len(sys.argv) > 3:
             output_path = sys.argv[3]
         export_journals(journal_path, output_file=output_path, fmt=fmt)
+    elif cmd in ('reset', 'reset-data'):
+        reset_data(journal_path)
     elif cmd == 'config':
         config = read_config()
         if len(sys.argv) == 2:

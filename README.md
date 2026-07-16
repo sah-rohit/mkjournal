@@ -159,7 +159,7 @@ mkj config set editor "nano"          # Nano
 ### Windows
 
 ```powershell
-git clone https://github.com/your-username/mkjournal.git
+git clone https://github.com/sah-rohit/mkjournal.git
 cd mkjournal
 .\setup.ps1
 ```
@@ -167,7 +167,7 @@ cd mkjournal
 ### macOS / Linux
 
 ```bash
-git clone https://github.com/your-username/mkjournal.git
+git clone https://github.com/sah-rohit/mkjournal.git
 cd mkjournal
 chmod +x setup.sh && ./setup.sh
 ```

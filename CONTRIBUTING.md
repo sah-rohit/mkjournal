@@ -7,7 +7,7 @@ Thank you for your interest in contributing to **mkjournal**! 🎉
 1. **Fork** this repository
 2. **Clone** your fork locally:
    ```bash
-   git clone https://github.com/<your-username>/mkjournal.git
+   git clone https://github.com/sah-rohit/mkjournal.git
    cd mkjournal
    ```
 3. **Run** the tool to verify it works:
