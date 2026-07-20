@@ -8,6 +8,8 @@ import datetime
 import subprocess
 import base64
 from pathlib import Path
+import time
+import calendar
 
 # Version Info
 VERSION = "1.0.0"
@@ -18,6 +20,14 @@ try:
     sys.stderr.reconfigure(encoding='utf-8')
 except AttributeError:
     pass
+
+# Clean terminal screen across Windows, macOS, and Linux
+def clear_screen():
+    if os.name == 'nt':
+        os.system('cls')
+    else:
+        sys.stdout.write("\033[2J\033[H")
+        sys.stdout.flush()
 
 # Set up ANSI escape code support on Windows
 if os.name == 'nt':
@@ -33,37 +43,54 @@ if os.name == 'nt':
         pass
 
 # Setup cross-platform keyboard reading
-try:
+if os.name == 'nt':
     import msvcrt
     def get_key():
-        ch = msvcrt.getch()
-        if ch in (b'\x00', b'\xe0'): # arrow keys prefix on Windows
-            ch2 = msvcrt.getch()
-            if ch2 == b'H': return 'up'
-            if ch2 == b'P': return 'down'
-            if ch2 == b'K': return 'left'
-            if ch2 == b'M': return 'right'
-            if ch2 == b'G': return 'home'
-            if ch2 == b'O': return 'end'
-            if ch2 == b'S': return 'delete'
-        if ch == b'\r': return 'enter'
-        if ch == b'\x1b': return 'esc'
-        if ch == b'\x08': return 'backspace'
-        if ch == b'\xe0': return None
         try:
-            return ch.decode('utf-8')
-        except UnicodeDecodeError:
+            ch = msvcrt.getwch()
+            if ch in ('\x00', '\xe0'): # arrow keys prefix on Windows
+                ch2 = msvcrt.getwch()
+                if ch2 == 'H': return 'up'
+                if ch2 == 'P': return 'down'
+                if ch2 == 'K': return 'left'
+                if ch2 == 'M': return 'right'
+                if ch2 == 'G': return 'home'
+                if ch2 == 'O': return 'end'
+                if ch2 == 'S': return 'delete'
+                return None
+            if ch in ('\r', '\n'): return 'enter'
+            if ch == '\x1b': return 'esc'
+            if ch in ('\x08', '\x7f'): return 'backspace'
+            if ch == '\x03': raise KeyboardInterrupt()
+            return ch
+        except KeyboardInterrupt:
+            raise
+        except Exception:
             return None
-except ImportError:
-    import termios
-    import tty
-    import select
+else:
     def get_key():
-        fd = sys.stdin.fileno()
-        old_settings = termios.tcgetattr(fd)
+        if not sys.stdin.isatty():
+            try:
+                ch = sys.stdin.read(1)
+                return ch if ch else None
+            except Exception:
+                return None
+        import termios
+        import tty
+        import select
+        try:
+            fd = sys.stdin.fileno()
+            old_settings = termios.tcgetattr(fd)
+        except Exception:
+            try:
+                return sys.stdin.read(1)
+            except Exception:
+                return None
         try:
             tty.setraw(fd)
             ch = sys.stdin.read(1)
+            if ch == '\x03':
+                raise KeyboardInterrupt()
             if ch == '\x1b':
                 # Check for arrow keys escape sequence
                 r, _, _ = select.select([sys.stdin], [], [], 0.05)
@@ -80,6 +107,9 @@ except ImportError:
                         if ch3 == '3':
                             sys.stdin.read(1) # swallow ~
                             return 'delete'
+                        if ch3 in ('5', '6'):
+                            sys.stdin.read(1) # swallow ~
+                            return 'page'
                     elif ch2 == 'O':
                         ch3 = sys.stdin.read(1)
                         if ch3 == 'H': return 'home'
@@ -87,11 +117,71 @@ except ImportError:
                 return 'esc'
             elif ch in ('\r', '\n'):
                 return 'enter'
-            elif ch == '\x7f':
+            elif ch in ('\x7f', '\x08'):
                 return 'backspace'
             return ch
+        except KeyboardInterrupt:
+            raise
+        except Exception:
+            return None
         finally:
-            termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+            try:
+                termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+            except Exception:
+                pass
+
+# Cross-platform system uptime detection
+def get_system_uptime():
+    if os.name == 'nt':
+        try:
+            import ctypes
+            lib = ctypes.windll.kernel32
+            t = lib.GetTickCount64()
+            secs = t // 1000
+            days = secs // 86400
+            hours = (secs % 86400) // 3600
+            mins = (secs % 3600) // 60
+            return f"{days}d, {hours}h, {mins}m"
+        except Exception:
+            return "Unknown"
+    elif sys.platform == 'darwin':
+        try:
+            res = subprocess.run(['sysctl', '-n', 'kern.boottime'], capture_output=True, text=True)
+            if res.returncode == 0 and res.stdout:
+                match = re.search(r'sec\s*=\s*(\d+)', res.stdout)
+                if match:
+                    boot_time = int(match.group(1))
+                    secs = int(datetime.datetime.now().timestamp() - boot_time)
+                    days = secs // 86400
+                    hours = (secs % 86400) // 3600
+                    mins = (secs % 3600) // 60
+                    return f"{days}d, {hours}h, {mins}m"
+        except Exception:
+            pass
+    # Linux and Unix proc uptime
+    try:
+        proc_uptime = Path("/proc/uptime")
+        if proc_uptime.exists():
+            up_text = proc_uptime.read_text(encoding='utf-8').split()[0]
+            secs = int(float(up_text))
+            days = secs // 86400
+            hours = (secs % 86400) // 3600
+            mins = (secs % 3600) // 60
+            return f"{days}d, {hours}h, {mins}m"
+    except Exception:
+        pass
+
+    # Generic uptime command fallback
+    try:
+        res = subprocess.run(['uptime'], capture_output=True, text=True)
+        if res.returncode == 0 and res.stdout:
+            out = res.stdout.strip()
+            if 'up' in out:
+                part = out.split('up')[1].split(',')[0].strip()
+                return part
+    except Exception:
+        pass
+    return "Unknown"
 
 # Configuration Management
 def get_config_path():
@@ -133,6 +223,77 @@ def save_config(config):
 
 # Cryptographic XOR Helpers & Encryption Layer
 DECRYPT_KEY = None
+
+# Custom Script Hooks System
+def get_hooks_dirs(journal_path):
+    dirs = []
+    if journal_path:
+        dirs.append(journal_path / '.mkj' / 'hooks')
+    dirs.append(Path.home() / '.mkj' / 'hooks')
+    return dirs
+
+def run_hook(journal_path, hook_name, *args):
+    hooks_dirs = get_hooks_dirs(journal_path)
+    for h_dir in hooks_dirs:
+        if not h_dir.exists():
+            continue
+        for candidate in (hook_name, f"{hook_name}.sh", f"{hook_name}.bat", f"{hook_name}.cmd", f"{hook_name}.ps1", f"{hook_name}.py"):
+            hook_file = h_dir / candidate
+            if hook_file.exists() and hook_file.is_file():
+                try:
+                    if candidate.endswith('.py'):
+                        cmd = [sys.executable, str(hook_file)] + list(args)
+                    elif candidate.endswith('.ps1'):
+                        cmd = ['powershell', '-ExecutionPolicy', 'Bypass', '-File', str(hook_file)] + list(args)
+                    else:
+                        cmd = [str(hook_file)] + list(args)
+                    subprocess.run(cmd, check=False)
+                    return True
+                except Exception as e:
+                    print(f"Hook '{hook_name}' error: {e}")
+                    return False
+    return False
+
+def manage_hooks(journal_path):
+    h_dir = journal_path / '.mkj' / 'hooks'
+    h_dir.mkdir(parents=True, exist_ok=True)
+    global_h_dir = Path.home() / '.mkj' / 'hooks'
+    global_h_dir.mkdir(parents=True, exist_ok=True)
+    
+    print("\033[1;36m=== Custom Script Hooks System ===\033[0m")
+    print(f"Project Hooks Dir: {h_dir}")
+    print(f"Global Hooks Dir:  {global_h_dir}\n")
+    print("Available Hook Events:")
+    print("  • post-save   : Fired after saving a journal entry (arg1: filepath)")
+    print("  • post-sync   : Fired after 'mkj sync' completes")
+    print("  • pre-commit  : Fired before git auto-commit")
+    
+    sample_hook = h_dir / "post-save.sh.template"
+    if not sample_hook.exists():
+        sample_content = (
+            "#!/usr/bin/env bash\n"
+            "# Sample post-save hook script for mkjournal\n"
+            "# Received arguments: $1 = filepath of saved journal entry\n"
+            "echo \"[Hook] Journal entry saved: $1\"\n"
+        )
+        sample_hook.write_text(sample_content, encoding='utf-8')
+        try:
+            os.chmod(sample_hook, 0o755)
+        except Exception:
+            pass
+        print(f"\n✓ Created sample hook template at {sample_hook.name}")
+    
+    found_any = False
+    print("\nActive Hook Scripts:")
+    for d in (h_dir, global_h_dir):
+        if d.exists():
+            for f in d.iterdir():
+                if f.is_file() and not f.name.endswith('.template'):
+                    print(f"  • {f} [{d.name}]")
+                    found_any = True
+    if not found_any:
+        print("  No active hooks installed. To create a hook, place an executable script")
+        print(f"  (e.g., 'post-save.sh' or 'post-save.bat') inside:\n  {h_dir}")
 
 def xor_cipher(data_str, key):
     if not key:
@@ -241,11 +402,13 @@ def git_commit(journal_path, filepath, message):
     if not (journal_path / '.git').exists():
         # Auto-init if not already done
         init_git_repo(journal_path)
+    run_hook(journal_path, "pre-commit", str(filepath))
     try:
         # Add the specific file
         subprocess.run(['git', 'add', str(filepath)], cwd=journal_path, capture_output=True, check=True)
         # Commit with message
         subprocess.run(['git', 'commit', '-m', message], cwd=journal_path, capture_output=True, check=True)
+        run_hook(journal_path, "post-save", str(filepath))
         return True
     except Exception:
         return False
@@ -293,6 +456,7 @@ def git_sync(journal_path):
         print(f"Pushing to remote '{remotes[0]}' ({branch})...")
         subprocess.run(['git', 'push', remotes[0], branch], cwd=journal_path, check=True)
         print("\033[1;32m✓ Synchronized successfully!\033[0m")
+        run_hook(journal_path, "post-sync")
     except Exception as e:
         print(f"Error syncing with remote: {e}")
 
@@ -724,8 +888,9 @@ def create_journal_entry(journal_path, date_str=None):
         # External editor — pre-write the template for new entries
         if is_new:
             write_journal_file(filepath, template)
+        import shlex
         try:
-            editor_parts = shlex.split(editor)
+            editor_parts = shlex.split(editor, posix=(os.name != 'nt'))
         except Exception:
             editor_parts = editor.split()
             
@@ -736,17 +901,22 @@ def create_journal_entry(journal_path, date_str=None):
             elif editor_cmd in ('subl', 'subl.exe', 'sublime_text', 'sublime_text.exe') and '-w' not in editor_parts:
                 editor_parts.append('-w')
                 
-            exe = editor_parts[0]
-            if ' ' in exe and not (exe.startswith('"') or exe.startswith("'")):
-                exe = f"\"{exe}\""
-            args = editor_parts[1:]
-            cmd_str = " ".join([exe] + args + [f"\"{filepath}\""])
+            found_exe = shutil.which(editor_parts[0])
+            if found_exe:
+                cmd_args = [found_exe] + editor_parts[1:] + [str(filepath)]
+            else:
+                cmd_args = editor_parts + [str(filepath)]
         else:
-            cmd_str = f"notepad \"{filepath}\"" if os.name == 'nt' else f"nano \"{filepath}\""
- 
-        print(f"\nOpening {filepath.name} with command: {cmd_str}...")
+            default_editor = 'notepad' if os.name == 'nt' else ('nano' if shutil.which('nano') else 'vim')
+            cmd_args = [default_editor, str(filepath)]
+
+        print(f"\nOpening {filepath.name} with command: {' '.join(cmd_args)}...")
         try:
-            subprocess.run(cmd_str, shell=True)
+            subprocess.run(cmd_args, check=False)
+        except FileNotFoundError:
+            print(f"Configured editor '{editor_parts[0] if editor_parts else editor}' not found in PATH.")
+            print("Falling back to built-in CLI editor...")
+            saved = create_journal_entry_cli(journal_path, filepath, date_label, template)
         except Exception as e:
             print(f"Failed to open editor: {e}")
             return
@@ -1545,7 +1715,7 @@ def browse_journals_interactive(journal_path):
         elif key == 'enter':
             if page_files:
                 selected_file = page_files[selected_idx]
-                os.system('cls' if os.name == 'nt' else 'clear')
+                clear_screen()
                 view_journal(journal_path, selected_file.stem)
                 input("Press Enter to return...")
         elif key.lower() == 'e':
@@ -1848,6 +2018,304 @@ def show_stats(journal_path):
     print()
 
 # Command line Help
+def generate_git_standup(journal_path):
+    print("\n\033[1;36m=== Git Auto-Standup Ingest ===\033[0m")
+    commits_today = []
+    
+    repos_to_check = [journal_path, Path.cwd()]
+    unique_repos = []
+    for r in repos_to_check:
+        try:
+            r_resolved = r.resolve()
+            if (r_resolved / '.git').exists() and r_resolved not in unique_repos:
+                unique_repos.append(r_resolved)
+        except Exception:
+            pass
+            
+    if not unique_repos:
+        print("No Git repositories found in current directory or journal path.")
+        return
+
+    author_filter = []
+    try:
+        res = subprocess.run(['git', 'config', 'user.email'], capture_output=True, text=True, check=True)
+        email = res.stdout.strip()
+        if email:
+            author_filter = [f'--author={email}']
+    except Exception:
+        pass
+
+    for r in unique_repos:
+        try:
+            cmd = ['git', 'log', '--since=midnight', '--oneline', '--no-merges'] + author_filter
+            res = subprocess.run(cmd, cwd=r, capture_output=True, text=True, check=True)
+            output = res.stdout.strip()
+            if output:
+                for line in output.splitlines():
+                    commits_today.append(f"[{r.name}] {line}")
+        except Exception:
+            pass
+
+    today_str = datetime.date.today().strftime("%Y-%m-%d")
+    date_label = datetime.date.today().strftime("%Y-%m-%d (%A)")
+    filepath = journal_path / f"{today_str}.md"
+    
+    if not commits_today:
+        print("✓ No Git commits found for today in checked repositories.")
+        return
+
+    print(f"Found {len(commits_today)} Git commit(s) for today:")
+    for c in commits_today:
+        print(f"  • {c}")
+        
+    standup_section = f"\n\n## 🐙 Git Activity ({today_str})\n"
+    for c in commits_today:
+        standup_section += f"- {c}\n"
+
+    if filepath.exists():
+        content = read_journal_file(filepath)
+        if f"## 🐙 Git Activity ({today_str})" in content:
+            print("✓ Today's entry already contains Git Activity section. Skipped duplicate append.")
+            return
+        content += standup_section
+        write_journal_file(filepath, content)
+    else:
+        initial_content = f"# {date_label}\n{standup_section}"
+        write_journal_file(filepath, initial_content)
+        git_commit(journal_path, filepath, f"Add git standup entry: {today_str}")
+
+    print(f"\033[1;32m✓ Successfully appended {len(commits_today)} commit(s) to today's entry ({filepath.name})!\033[0m")
+    run_hook(journal_path, "post-save", str(filepath))
+
+def run_focus_timer(journal_path, duration_str="25m", task_name="Focus Session"):
+    total_seconds = 25 * 60
+    d_str = duration_str.lower().strip()
+    if d_str.endswith('m'):
+        try: total_seconds = int(d_str[:-1]) * 60
+        except ValueError: pass
+    elif d_str.endswith('s'):
+        try: total_seconds = int(d_str[:-1])
+        except ValueError: pass
+    elif d_str.endswith('h'):
+        try: total_seconds = int(d_str[:-1]) * 3600
+        except ValueError: pass
+    else:
+        try: total_seconds = int(d_str) * 60
+        except ValueError: pass
+
+    if not task_name:
+        task_name = "Focus Session"
+
+    start_time = datetime.datetime.now()
+    end_time = start_time + datetime.timedelta(seconds=total_seconds)
+    
+    print("\n\033[1;36m=== ⏱️ CLI Focus Timer ===\033[0m")
+    print(f"Task: \033[1m{task_name}\033[0m")
+    print(f"Duration: {total_seconds // 60}m {total_seconds % 60}s | Ending at: {end_time.strftime('%H:%M:%S')}")
+    print("Press Ctrl+C to pause/exit timer early.\n")
+
+    try:
+        remaining = total_seconds
+        while remaining > 0:
+            mins = remaining // 60
+            secs = remaining % 60
+            elapsed = total_seconds - remaining
+            pct = int((elapsed / total_seconds) * 20)
+            bar = "█" * pct + "░" * (20 - pct)
+            sys.stdout.write(f"\r⏱️  [{bar}] {mins:02d}:{secs:02d} remaining | {task_name}")
+            sys.stdout.flush()
+            time.sleep(1)
+            remaining -= 1
+        sys.stdout.write("\r" + " " * 80 + "\r")
+        print("\033[1;32m🎉 Focus Timer Finished! Great work!\033[0m\n")
+        completed = True
+    except KeyboardInterrupt:
+        sys.stdout.write("\033[0m\r" + " " * 80 + "\r")
+        print("\n\033[1;33m⚠️ Focus Timer stopped early.\033[0m\n")
+        completed = False
+
+    today_str = datetime.date.today().strftime("%Y-%m-%d")
+    date_label = datetime.date.today().strftime("%Y-%m-%d (%A)")
+    filepath = journal_path / f"{today_str}.md"
+    
+    now_time = datetime.datetime.now().strftime("%H:%M")
+    duration_label = f"{total_seconds // 60}m"
+    entry_line = f"- {now_time} - {task_name} ({duration_label})" + (" [Completed]" if completed else " [Partial]")
+    
+    if filepath.exists():
+        content = read_journal_file(filepath)
+        if "## ⏱️ Focus Sessions" in content:
+            content += f"\n{entry_line}"
+        else:
+            content += f"\n\n## ⏱️ Focus Sessions\n{entry_line}"
+        write_journal_file(filepath, content)
+    else:
+        initial_content = f"# {date_label}\n\n## ⏱️ Focus Sessions\n{entry_line}"
+        write_journal_file(filepath, initial_content)
+        git_commit(journal_path, filepath, f"Log focus session: {today_str}")
+
+    print(f"✓ Logged focus session to today's journal entry ({filepath.name})")
+    run_hook(journal_path, "post-save", str(filepath))
+
+def show_calendar_tui(journal_path):
+    today = datetime.date.today()
+    curr_year = today.year
+    curr_month = today.month
+    selected_day = today.day
+
+    while True:
+        entry_map = {}
+        for f in journal_path.glob("????-??-??.md"):
+            try:
+                dt = datetime.datetime.strptime(f.stem, "%Y-%m-%d").date()
+                if dt.year == curr_year and dt.month == curr_month:
+                    words = len(read_journal_file(f).split())
+                    entry_map[dt.day] = (f, words)
+            except Exception:
+                pass
+
+        clear_screen()
+        month_name = calendar.month_name[curr_month]
+        cal_matrix = calendar.monthcalendar(curr_year, curr_month)
+        max_days = calendar.monthrange(curr_year, curr_month)[1]
+        if selected_day > max_days:
+            selected_day = max_days
+
+        print("╔══════════════════════════════════════════════════════════════════════════════╗")
+        header_text = f"📅 {month_name.upper()} {curr_year}"
+        print(f"║ {pad_str(header_text, 76)} ║")
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        print("║   Sun     Mon     Tue     Wed     Thu     Fri     Sat                        ║")
+        
+        for week in cal_matrix:
+            row_str = "║ "
+            for day in week:
+                if day == 0:
+                    row_str += "        "
+                else:
+                    is_sel = (day == selected_day)
+                    has_entry = day in entry_map
+                    
+                    day_str = f"{day:2d}"
+                    if has_entry:
+                        day_str += "★"
+                    else:
+                        day_str += " "
+                        
+                    if is_sel:
+                        cell = f"\033[7;1;36m[{day_str}]\033[0m"
+                    elif has_entry:
+                        cell = f"\033[1;32m {day_str} \033[0m"
+                    else:
+                        cell = f" {day_str} "
+                    row_str += f"{cell:^7} "
+            clean_len = len(re.sub(r'\033\[[0-9;]*m', '', row_str))
+            row_str += " " * (78 - clean_len) + "║"
+            print(row_str)
+
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        
+        sel_date_str = f"{curr_year:04d}-{curr_month:02d}-{selected_day:02d}"
+        if selected_day in entry_map:
+            f_path, w_count = entry_map[selected_day]
+            lines = read_journal_file(f_path).splitlines()
+            first_line = lines[0] if lines else ""
+            line_info = f"Selected: {sel_date_str} | Entry: {w_count} words ({first_line[:35]})"
+        else:
+            line_info = f"Selected: {sel_date_str} | No entry for this date."
+        print(f"║ {pad_str(line_info, 76)} ║")
+
+        print("╠══════════════════════════════════════════════════════════════════════════════╣")
+        print("║ Nav: Arrow Keys | Month: [ / ] or PgUp/PgDn | Enter: View | e: Edit | q: Exit║")
+        print("╚══════════════════════════════════════════════════════════════════════════════╝")
+
+        key = get_key()
+        if not key:
+            continue
+        if key in ('q', 'esc'):
+            break
+        elif key == 'left':
+            if selected_day > 1:
+                selected_day -= 1
+        elif key == 'right':
+            if selected_day < max_days:
+                selected_day += 1
+        elif key == 'up':
+            if selected_day > 7:
+                selected_day -= 7
+        elif key == 'down':
+            if selected_day + 7 <= max_days:
+                selected_day += 7
+        elif key in ('page', '[', '<'):
+            if curr_month > 1:
+                curr_month -= 1
+            else:
+                curr_month = 12
+                curr_year -= 1
+        elif key in (']', '>'):
+            if curr_month < 12:
+                curr_month += 1
+            else:
+                curr_month = 1
+                curr_year += 1
+        elif key == 'enter':
+            clear_screen()
+            view_journal(journal_path, sel_date_str)
+            input("\nPress Enter to return to calendar...")
+        elif key.lower() == 'e':
+            edit_journal(journal_path, sel_date_str)
+
+def show_tag_graph(journal_path):
+    print("\n\033[1;36m=== Tag Relationship Network Graph ===\033[0m\n")
+    
+    tag_counts = {}
+    co_occurrences = {}
+    
+    files = list(journal_path.glob("????-??-??.md"))
+    if not files:
+        print("No journal entries found to generate tag graph.")
+        return
+
+    for f in files:
+        content = read_journal_file(f)
+        tags = set(re.findall(r'#(\w+)', content))
+        for t in tags:
+            tag_counts[t] = tag_counts.get(t, 0) + 1
+            if t not in co_occurrences:
+                co_occurrences[t] = {}
+            for t2 in tags:
+                if t != t2:
+                    co_occurrences[t][t2] = co_occurrences[t].get(t2, 0) + 1
+
+    if not tag_counts:
+        print("No tags found across journal entries. Add tags using: mkj tag <name>")
+        return
+
+    sorted_tags = sorted(tag_counts.items(), key=lambda x: x[1], reverse=True)[:10]
+    top_tag_names = [t[0] for t in sorted_tags]
+
+    print("Top Hashtags & Frequency:")
+    for tag, count in sorted_tags:
+        bar = "█" * min(count, 15)
+        print(f"  #{tag:<15} {bar} ({count})")
+        
+    print("\nTag Co-occurrence Connections:")
+    printed_pairs = set()
+    connections_found = False
+    for tag in top_tag_names:
+        peers = co_occurrences.get(tag, {})
+        for peer, strength in sorted(peers.items(), key=lambda x: x[1], reverse=True):
+            pair = tuple(sorted([tag, peer]))
+            if pair not in printed_pairs:
+                printed_pairs.add(pair)
+                connections_found = True
+                link_str = "═══" * min(strength, 4)
+                print(f"  #{tag:<12} ──({strength})──{link_str} #{peer}")
+                
+    if not connections_found:
+        print("  No tag co-occurrences found yet (tags appearing in the same entry).")
+    print()
+
 def print_help():
     print(f"""\033[1;36mmkjournal (mkj) - Offline Markdown Journaling CLI v{VERSION}\033[0m
 
@@ -1855,6 +2323,10 @@ def print_help():
   mkj                  Open the interactive dashboard
   mkj new              Create/edit today's journal entry
   mkj new YYYY-MM-DD   Create/edit entry for a specific date
+  mkj standup          Auto-ingest today's Git commits into today's journal
+  mkj focus <duration> [task]  Run CLI Pomodoro focus timer (e.g. mkj focus 25m "Feature dev")
+  mkj calendar / cal   Open interactive monthly TUI calendar grid
+  mkj graph            Display tag relationship network graph
   mkj list             List all journal entries (paginated)
   mkj list <page>      Show a specific page of entries
   mkj view             View today's journal entry in the terminal
@@ -1865,6 +2337,7 @@ def print_help():
   mkj tag <tag>        Append a tag to today's entry (e.g. mkj tag projectX)
   mkj stats            Display writing heatmap and detailed statistics
   mkj sync             Git commit and push/pull updates
+  mkj hooks            Manage custom script hooks system (.mkj/hooks/)
   mkj import <path>    Import entry file or folder containing .md files
   mkj export <format>  Export to md, txt, json, or csv
   mkj project <name>   Switch current active project/notebook directory
@@ -1881,8 +2354,10 @@ def print_help():
 def run_interactive_tui(journal_path):
     selected_idx = 0
     menu_options = [
-        "New Entry", "Browse Entries", "Search", "View Stats", "Add Tag",
-        "Git Sync", "Import/Export", "Projects", "Manual/About", "Exit"
+        "New Entry", "Git Standup", "Focus Timer", "Calendar",
+        "Browse Entries", "Search", "Tag Graph", "View Stats",
+        "Git Sync", "Hooks System", "Import/Export", "Projects",
+        "Manual/About", "Exit"
     ]
     command_buffer = ""
     status_msg = ""
@@ -1898,8 +2373,7 @@ def run_interactive_tui(journal_path):
     ]
 
     # Clean clear screen on startup
-    sys.stdout.write("\033[2J\033[H")
-    sys.stdout.flush()
+    clear_screen()
 
     # Encryption unlock check
     config = read_config()
@@ -1976,29 +2450,7 @@ def run_interactive_tui(journal_path):
             except ValueError:
                 pass
 
-        uptime_str = "Unknown"
-        if os.name == 'nt':
-            try:
-                import ctypes
-                lib = ctypes.windll.kernel32
-                t = lib.GetTickCount64()
-                secs = t // 1000
-                days = secs // 86400
-                hours = (secs % 86400) // 3600
-                mins = (secs % 3600) // 60
-                uptime_str = f"{days}d, {hours}h, {mins}m"
-            except Exception:
-                pass
-        else:
-            try:
-                up_text = Path("/proc/uptime").read_text().split()[0]
-                secs = int(float(up_text))
-                days = secs // 86400
-                hours = (secs % 86400) // 3600
-                mins = (secs % 3600) // 60
-                uptime_str = f"{days}d, {hours}h, {mins}m"
-            except Exception:
-                pass
+        uptime_str = get_system_uptime()
 
         shell_name = os.path.basename(os.environ.get('SHELL', os.environ.get('COMSPEC', 'unknown'))).lower()
 
@@ -2102,14 +2554,16 @@ def run_interactive_tui(journal_path):
             else:
                 menu_items.append(f"  [{num}] {opt}")
                 
-        row1_str = "  ".join(menu_items[:3])
-        row2_str = "  ".join(menu_items[3:6])
-        row3_str = "  ".join(menu_items[6:])
+        row1_str = "  ".join(menu_items[:4])
+        row2_str = "  ".join(menu_items[4:8])
+        row3_str = "  ".join(menu_items[8:12])
+        row4_str = "  ".join(menu_items[12:])
         screen.append(f"║ {pad_str(row1_str, 76)} ║")
         screen.append(f"║ {pad_str(row2_str, 76)} ║")
         screen.append(f"║ {pad_str(row3_str, 76)} ║")
-        screen.append("║  Use arrow keys or [1-10] to select. Press Enter to execute.                 ║")
-        screen.append("║  Or type commands below (e.g., 'search bug', 'import C:\\MyNotes').          ║")
+        screen.append(f"║ {pad_str(row4_str, 76)} ║")
+        screen.append("║  Use arrow keys or [1-14] to select. Press Enter to execute.                ║")
+        screen.append("║  Or type commands below (e.g., 'standup', 'focus 25m', 'cal', 'graph').      ║")
         screen.append("╚══════════════════════════════════════════════════════════════════════════════╝")
         
         if status_msg:
@@ -2132,14 +2586,14 @@ def run_interactive_tui(journal_path):
         status_is_err = False
         
         if key == 'up':
-            selected_idx = (selected_idx - 3) % len(menu_options)
+            selected_idx = (selected_idx - 4) % len(menu_options)
         elif key == 'down':
-            selected_idx = (selected_idx + 3) % len(menu_options)
+            selected_idx = (selected_idx + 4) % len(menu_options)
         elif key == 'left':
             selected_idx = (selected_idx - 1) % len(menu_options)
         elif key == 'right':
             selected_idx = (selected_idx + 1) % len(menu_options)
-        elif key in [str(i) for i in range(1, 10)] or key == '10':
+        elif key in [str(i) for i in range(1, 15)]:
             selected_idx = int(key) - 1
             action = menu_options[selected_idx]
             if action == "Exit":
@@ -2150,25 +2604,34 @@ def run_interactive_tui(journal_path):
                 
                 if action == "New Entry":
                     create_journal_entry(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
+                    input("\n[Nav] Press Enter to return to Dashboard...")
+                elif action == "Git Standup":
+                    generate_git_standup(journal_path)
+                    input("\n[Nav] Press Enter to return to Dashboard...")
+                elif action == "Focus Timer":
+                    run_focus_timer(journal_path)
+                    input("\n[Nav] Press Enter to return to Dashboard...")
+                elif action == "Calendar":
+                    show_calendar_tui(journal_path)
                 elif action == "Browse Entries":
                     browse_journals_interactive(journal_path)
                 elif action == "Search":
                     query = input("\nEnter search query: ").strip()
                     if query:
                         search_journals(journal_path, query)
-                    input("\nPress Enter to return to Dashboard...")
+                    input("\n[Nav] Press Enter to return to Dashboard...")
+                elif action == "Tag Graph":
+                    show_tag_graph(journal_path)
+                    input("\n[Nav] Press Enter to return to Dashboard...")
                 elif action == "View Stats":
                     show_stats(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
-                elif action == "Add Tag":
-                    tag = input("\nEnter tag name: ").strip()
-                    if tag:
-                        add_tag(journal_path, tag)
-                    input("\nPress Enter to return to Dashboard...")
+                    input("\n[Nav] Press Enter to return to Dashboard...")
                 elif action == "Git Sync":
                     git_sync(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
+                    input("\n[Nav] Press Enter to return to Dashboard...")
+                elif action == "Hooks System":
+                    manage_hooks(journal_path)
+                    input("\n[Nav] Press Enter to return to Dashboard...")
                 elif action == "Import/Export":
                     sys.stdout.write("\033[H\033[2J")
                     sys.stdout.flush()
@@ -2183,7 +2646,7 @@ def run_interactive_tui(journal_path):
                         run_tui_import(journal_path)
                     elif sub_ch == '2':
                         run_tui_export(journal_path)
-                    input("\nPress Enter to return to Dashboard...")
+                    input("\n[Nav] Press Enter to return to Dashboard...")
                 elif action == "Projects":
                     show_projects_tui(journal_path)
                 elif action == "Manual/About":
@@ -2202,6 +2665,23 @@ def run_interactive_tui(journal_path):
                 
                 if cmd == 'new':
                     create_journal_entry(journal_path, arg if arg else None)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'standup':
+                    generate_git_standup(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'focus':
+                    parts = arg.split(maxsplit=1) if arg else []
+                    d_str = parts[0] if len(parts) > 0 else "25m"
+                    t_str = parts[1] if len(parts) > 1 else "Focus Session"
+                    run_focus_timer(journal_path, d_str, t_str)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd in ('calendar', 'cal'):
+                    show_calendar_tui(journal_path)
+                elif cmd == 'graph':
+                    show_tag_graph(journal_path)
+                    input("\nPress Enter to return to Dashboard...")
+                elif cmd == 'hooks':
+                    manage_hooks(journal_path)
                     input("\nPress Enter to return to Dashboard...")
                 elif cmd in ('browse', 'list', 'ls'):
                     browse_journals_interactive(journal_path)
@@ -2440,6 +2920,18 @@ def main():
     if cmd == 'new':
         date_arg = sys.argv[2] if len(sys.argv) > 2 else None
         create_journal_entry(journal_path, date_arg)
+    elif cmd == 'standup':
+        generate_git_standup(journal_path)
+    elif cmd == 'focus':
+        d_str = sys.argv[2] if len(sys.argv) > 2 else "25m"
+        t_str = " ".join(sys.argv[3:]) if len(sys.argv) > 3 else "Focus Session"
+        run_focus_timer(journal_path, d_str, t_str)
+    elif cmd in ('calendar', 'cal'):
+        show_calendar_tui(journal_path)
+    elif cmd == 'graph':
+        show_tag_graph(journal_path)
+    elif cmd == 'hooks':
+        manage_hooks(journal_path)
     elif cmd in ('list', 'ls'):
         page = 1
         if len(sys.argv) > 2:
